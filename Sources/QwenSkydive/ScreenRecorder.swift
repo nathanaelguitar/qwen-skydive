@@ -230,7 +230,11 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         let filter = SCContentFilter(display: display,
                                      excludingApplications: ownApps,
-                                     exceptingWindows: ownWindows)
+                                     // `exceptingWindows` re-includes windows whose app is
+                                     // already excluded, so passing our windows alongside
+                                     // our app would put the HUD back in the frame. Use it
+                                     // only when the app could not be identified.
+                                     exceptingWindows: ownApps.isEmpty ? ownWindows : [])
         let streamConfig = SCStreamConfiguration()
         streamConfig.width = config.captureWidth
         streamConfig.height = config.captureHeight

@@ -40,26 +40,43 @@ func parseCLI() -> CLIOptions {
             i += 1
             return args[i - 1]
         }
+        func requiredValue(_ name: String) -> String {
+            guard let v = value() else {
+                FileHandle.standardError.write(Data(
+                    "skydive: \(name) needs a value\n".utf8))
+                exit(2)
+            }
+            return v
+        }
         switch arg {
         case "--goal":
-            if let v = value() { goal = v }
+            goal = requiredValue("--goal")
         case "--endpoint":
-            if let v = value(), let url = URL(string: v) { endpoint = url }
-        case "--model":
-            if let v = value() { model = v }
-        case "--api-key":
-            if let v = value() { apiKey = v }
-        case "--fps":
-            if let v = value(), let parsed = Double(v) { fps = parsed }
-        case "--reasoning":
-            if let v = value() {
-                guard let parsed = ReasoningEffort(rawValue: v) else {
-                    FileHandle.standardError.write(Data(
-                        "skydive: --reasoning must be none or low (got \(v))\n".utf8))
-                    exit(2)
-                }
-                reasoning = parsed
+            let v = requiredValue("--endpoint")
+            guard let url = URL(string: v) else {
+                FileHandle.standardError.write(Data("skydive: --endpoint is not a valid URL\n".utf8))
+                exit(2)
             }
+            endpoint = url
+        case "--model":
+            model = requiredValue("--model")
+        case "--api-key":
+            apiKey = requiredValue("--api-key")
+        case "--fps":
+            let v = requiredValue("--fps")
+            guard let parsed = Double(v) else {
+                FileHandle.standardError.write(Data("skydive: --fps must be a number\n".utf8))
+                exit(2)
+            }
+            fps = parsed
+        case "--reasoning":
+            let v = requiredValue("--reasoning")
+            guard let parsed = ReasoningEffort(rawValue: v) else {
+                FileHandle.standardError.write(Data(
+                    "skydive: --reasoning must be none or low (got \(v))\n".utf8))
+                exit(2)
+            }
+            reasoning = parsed
         case "--live":
             live = true
         case "--voice":

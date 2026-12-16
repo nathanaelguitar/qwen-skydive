@@ -173,6 +173,13 @@ public final class BasaltClient: @unchecked Sendable {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            // A cancelled request is not a failure: the kill switch and voice
+            // steering both rely on the caller seeing cancellation, and
+            // URLSession reports it as a URLError rather than Swift's
+            // CancellationError.
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
             throw ClientError("request to \(config.endpoint.host() ?? "basalt"): \(error.localizedDescription)")
         }
         let elapsed = Date().timeIntervalSince(started)
