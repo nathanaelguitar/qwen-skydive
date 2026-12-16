@@ -1,0 +1,176 @@
+import Foundation
+
+/// OpenAI-compatible `/v1/chat/completions` client for Basalt on the Spark.
+/// User turns carry a `video_url` content block with a base64 H.264 MP4
+/// micro-clip; conversation state is pruned so the server-side prefix cache
+/// (and Spark VRAM) stays lean.
+public final class BasaltClient: @unchecked Sendable {
+    private let config: Config
+    private let session: URLSession
+    private let lock = NSLock()
+    private var history: [ChatMessage] = []
+
+    public struct ClientError: Error, CustomStringConvertible {
+        public let description: String
+        public init(_ description: String) { self.description = description }
+    }
+
+    public init(config: Config) {
+        self.config = config
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 120
+        cfg.timeoutIntervalForResource = 180
+        cfg.httpAdditionalHeaders = ["Content-Type": "application/json"]
+        self.session = URLSession(configuration: cfg)
+    }
+
+    // MARK: Conversation state
+
+    /// Seeds history with the system prompt and the goal, then keeps only
+    /// the last `historyExchanges` user/assistant pairs afterwards.
+    public func seed(goal: String) {
+        lock.withLock {
+            history = [
+                ChatMessage(role: .system, text: SystemPrompt.text),
+                ChatMessage(role: .user, text: "GOAL: \(goal)"),
+            ]
+        }
+    }
+
+    /// Injects a mid-task steering turn (used by voice interrupts).
+    public func injectUserText(_ text: String) {
+        lock.withLock { history.append(ChatMessage(role: .user, text: text)); pruneLocked() }
+    }
+
+    private func pruneLocked() {
+        let keep = config.historyExchanges
+        guard history.count > 2 + keep * 2 else { return }
+        let system = history.prefix(while: { $0.role == .system })
+        let goal = history.first(where: { $0.text?.hasPrefix("GOAL:") == true })
+        let tail = Array(history.suffix(keep * 2))
+        var pruned: [ChatMessage] = Array(system)
+        if let goal, !tail.contains(where: { $0.text == goal.text }) { pruned.append(goal) }
+        pruned.append(contentsOf: tail)
+        history = pruned
+    }
+
+    // MARK: Request building
+
+    private func contentBlocks(_ message: ChatMessage) -> [[String: any Sendable]] {
+        var blocks: [[String: any Sendable]] = []
+        if let text = message.text { blocks.append(["type": "text", "text": text]) }
+        if let video = message.videoBase64 {
+            blocks.append([
+                "type": "video_url",
+                "video_url": ["url": "data:video/mp4;base64,\(video)"],
+            ])
+        }
+        return blocks
+    }
+
+    private func requestBody(videoBase64: String) throws -> Data {
+        try lock.withLock {
+            history.append(ChatMessage(role: .user, videoBase64: videoBase64))
+            pruneLocked()
+            let messages: [[String: any Sendable]] = history.map { msg in
+                ["role": msg.role.rawValue, "content": contentBlocks(msg)]
+            }
+            let body: [String: any Sendable] = [
+                "model": config.model,
+                "messages": messages,
+                "temperature": 0.1,
+                "reasoning_effort": config.reasoning.rawValue,
+                "max_tokens": config.maxTokens,
+                "stream": false,
+            ]
+            return try JSONSerialization.data(withJSONObject: body, options: [])
+        }
+    }
+
+    // MARK: Response parsing
+
+    private struct ChatCompletion: Decodable {
+        struct Choice: Decodable {
+            struct Message: Decodable { let content: String? }
+            let message: Message
+        }
+        struct Usage: Decodable {
+            let completionTokens: Int?
+            enum CodingKeys: String, CodingKey { case completionTokens = "completion_tokens" }
+        }
+        let choices: [Choice]
+        let usage: Usage?
+    }
+
+    /// Strips code fences and any prose around the JSON object.
+    static func extractJSONObject(from raw: String) -> String? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            text = text.replacingOccurrences(of: "```json", with: "")
+                .replacingOccurrences(of: "```", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let start = text.firstIndex(of: "{"),
+              let end = text.lastIndex(of: "}") else { return nil }
+        return String(text[start...end])
+    }
+
+    // MARK: Send
+
+    /// Sends one video micro-clip and returns the parsed agent response.
+    /// `telemetry` reports (request seconds, completion tokens) when the
+    /// server includes usage.
+    public func send(
+        videoBase64: String,
+        telemetry: (@Sendable (Double, Int?) -> Void)? = nil
+    ) async throws -> AgentResponse {
+        var request = URLRequest(url: config.endpoint)
+        request.httpMethod = "POST"
+        request.httpBody = try requestBody(videoBase64: videoBase64)
+        if let key = config.apiKey, !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+
+        let started = Date()
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw ClientError("request to \(config.endpoint.host() ?? "basalt"): \(error.localizedDescription)")
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        guard let http = response as? HTTPURLResponse else {
+            throw ClientError("no HTTP response")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let snippet = String(data: data.prefix(400), encoding: .utf8) ?? ""
+            throw ClientError("HTTP \(http.statusCode): \(snippet)")
+        }
+
+        let completion = try JSONDecoder().decode(ChatCompletion.self, from: data)
+        let tokens = completion.usage?.completionTokens
+        telemetry?(elapsed, tokens)
+
+        let raw = completion.choices.first?.message.content ?? ""
+        guard let json = Self.extractJSONObject(from: raw),
+              let jsonData = json.data(using: .utf8),
+              var parsed = try? JSONDecoder().decode(AgentResponse.self, from: jsonData)
+        else {
+            // Remember the malformed turn so the model can correct itself.
+            lock.withLock {
+                history.append(ChatMessage(role: .assistant, text: raw))
+            }
+            throw ClientError("model did not return the JSON schema: \(raw.prefix(200))")
+        }
+        parsed.actions.removeAll { action in
+            if [.click, .doubleClick, .rightClick].contains(action.kind) {
+                return action.point2D?.count != 2
+            }
+            return false
+        }
+        lock.withLock {
+            history.append(ChatMessage(role: .assistant, text: raw))
+        }
+        return parsed
+    }
+}

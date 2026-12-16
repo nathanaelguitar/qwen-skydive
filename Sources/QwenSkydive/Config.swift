@@ -1,0 +1,91 @@
+import CoreGraphics
+import Foundation
+
+// MARK: - Reasoning Effort & Qwen4 Schema Enums
+
+public enum ReasoningEffort: String, Sendable, Codable {
+    case none
+    case low
+}
+
+public enum AgentStatus: String, Sendable, Codable {
+    case acting
+    case done
+    case needInput = "need_input"
+}
+
+public enum ActionKind: String, Sendable, Codable {
+    case click
+    case doubleClick = "double_click"
+    case rightClick = "right_click"
+    case type
+    case keyPress = "key_press"
+    case scroll
+    case wait
+}
+
+/// One batched UI step returned by Qwen4. `point_2d` uses the model's
+/// normalized 0...1000 grid (x right, y down); other fields are
+/// action-specific and optional.
+public struct AgentAction: Sendable, Codable {
+    public var kind: ActionKind
+    public var point2D: [Double]?
+    public var text: String?
+    public var key: String?
+    public var amount: Double?
+    public var duration: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, text, key, amount, duration
+        case point2D = "point_2d"
+    }
+}
+
+/// The strict JSON schema Qwen4 must answer with.
+public struct AgentResponse: Sendable, Codable {
+    public var thought: String
+    public var status: AgentStatus
+    public var actions: [AgentAction]
+}
+
+/// A conversation turn. Exactly one of `text` / `videoBase64` is set for
+/// user turns; `videoBase64` is sent as an OpenAI-compatible `video_url`
+/// content block carrying a base64 H.264 MP4 micro-clip.
+public struct ChatMessage: Sendable {
+    public enum Role: String, Sendable {
+        case system, user, assistant
+    }
+    public var role: Role
+    public var text: String?
+    public var videoBase64: String?
+
+    public init(role: Role, text: String? = nil, videoBase64: String? = nil) {
+        self.role = role
+        self.text = text
+        self.videoBase64 = videoBase64
+    }
+}
+
+/// Everything the CLI can change about a run.
+public struct Config: Sendable {
+    public var endpoint: URL              // BASALT_ENDPOINT, e.g. http://100.80.87.25:8081/v1/chat/completions
+    public var apiKey: String?            // BASALT_API_KEY (optional on a tailnet-only Basalt)
+    public var model: String              // served name, e.g. Qwen4-35B-A3B-local
+    public var goal: String
+    public var fps: Double                // clip frame rate, 3...4
+    public var reasoning: ReasoningEffort
+    public var live: Bool                 // false => dry-run: no CGEvents are fired
+
+    // Fixed capture/protocol constants (32px multiples for Qwen4 M-RoPE vision patches).
+    public var captureWidth = 1280
+    public var captureHeight = 720
+    public var deltaThreshold = 6.0       // mean |Δluma| per sampled pixel that counts as "significant"
+    public var heartbeatSeconds = 1.5     // max gap between clips without a visible change
+    public var clipMinSeconds = 1.0
+    public var clipMaxSeconds = 1.5
+    public var historyExchanges = 2       // conversation pruning depth (keeps the Spark prefix cache lean)
+    public var maxTokens = 1024
+
+    public static let defaultModel = "Qwen4-35B-A3B-local"
+    public static let defaultEndpoint = URL(string: "http://100.80.87.25:8081/v1/chat/completions")!
+}
