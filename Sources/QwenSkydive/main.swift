@@ -29,10 +29,14 @@ func parseCLI() -> CLIOptions {
     var i = 0
     while i < args.count {
         let arg = args[i]
+        // Advance past this argument first; `value()` then steps over the one
+        // it consumes. Without this, a flag that takes no value (`--live`,
+        // `--voice`) loops forever on the same index.
+        i += 1
         func value() -> String? {
-            guard i + 1 < args.count else { return nil }
+            guard i < args.count else { return nil }
             i += 1
-            return args[i]
+            return args[i - 1]
         }
         switch arg {
         case "--goal":
@@ -110,6 +114,8 @@ final class AgentLoop {
     private let monitor: InterruptMonitor
     private var voice: VoiceInputManager?
     private var currentRequest: Task<AgentResponse, Error>?
+    private var currentActions: Task<Void, Never>?
+    private var latencyTelemetry: String?
     private var running = false
     private var interrupted = false
 
@@ -140,12 +146,35 @@ final class AgentLoop {
     func run() async {
         running = true
         client.seed(goal: config.goal)
-        monitor.start()
-        voice?.start()
 
         let mode = config.live ? "LIVE" : "DRY-RUN (pass --live to act)"
         print("skydive: goal \"\(config.goal)\" — \(mode)")
         print("skydive: endpoint \(config.endpoint.absoluteString) model \(config.model)")
+
+        let killSwitchInstalled = monitor.start()
+        if !killSwitchInstalled {
+            if config.live {
+                // Acting without a working stop button is not allowed. Dry run
+                // is still useful, so only live mode refuses.
+                FileHandle.standardError.write(Data("""
+                    skydive: refusing to run --live without the double-Esc kill switch.
+                    Grant Input Monitoring or Accessibility permission, then try again;
+                    or run without --live to preview the plan.\n
+                    """.utf8))
+                finish()
+                return
+            }
+            print("skydive: kill switch unavailable (no Accessibility/Input Monitoring). Dry run continues.")
+        }
+        if config.live && !AXIsProcessTrusted() {
+            FileHandle.standardError.write(Data("skydive: --live needs Accessibility permission to post events.\n".utf8))
+            finish()
+            return
+        }
+        hud.present(status: "starting",
+                    points: [],
+                    telemetry: killSwitchInstalled ? "kill switch armed (Esc ×2)" : "kill switch OFF")
+        voice?.start()
 
         do {
             try await recorder.start()
@@ -173,8 +202,11 @@ final class AgentLoop {
                 try await client.send(videoBase64: clip.base64EncodedString()) { seconds, tokens in
                     Task { @MainActor in
                         let tokenText = tokens.map { "\($0) tok" } ?? "tok n/a"
+                        // Kept so the per-step redraw does not immediately
+                        // overwrite the latency line with the thought.
+                        self.latencyTelemetry = String(format: "%.1fs • %@", seconds, tokenText)
                         self.hud.present(status: self.lastStatus, points: [],
-                                         telemetry: String(format: "%.1fs • %@", seconds, tokenText))
+                                         telemetry: self.latencyTelemetry ?? "")
                     }
                 }
             }
@@ -199,7 +231,8 @@ final class AgentLoop {
             lastStatus = response.status.rawValue
             hud.present(status: response.status.rawValue,
                         points: response.actions.compactMap { $0.point2D },
-                        telemetry: response.thought)
+                        telemetry: [latencyTelemetry, response.thought]
+                            .compactMap { $0 }.joined(separator: " • "))
             print("[\(response.status.rawValue)] \(response.thought)")
 
             switch response.status {
@@ -212,7 +245,12 @@ final class AgentLoop {
                 finish()
                 return
             case .acting:
-                await executor.execute(response.actions)
+                // The batch runs as its own task so the kill switch can cancel
+                // it mid-action instead of only between actions.
+                let actions = Task { await executor.execute(response.actions) }
+                currentActions = actions
+                await actions.value
+                currentActions = nil
             }
         }
 
@@ -227,15 +265,26 @@ final class AgentLoop {
         interrupted = true
         currentRequest?.cancel()
         currentRequest = nil
+        currentActions?.cancel()
+        currentActions = nil
         executor.flushAndCancel()
         hud.clear()
         print("skydive: interrupt — in-flight request cancelled, action queue flushed.")
     }
 
-    /// Voice steering: inject a user turn mid-task.
+    /// Voice steering: a spoken phrase interrupts the current task and
+    /// becomes the next instruction, rather than being queued behind it.
     func injectSteering(_ phrase: String) {
         guard running, !interrupted else { return }
-        print("[voice] \(phrase)")
+        print("[voice] steering — \(phrase)")
+        currentRequest?.cancel()
+        currentRequest = nil
+        currentActions?.cancel()
+        currentActions = nil
+        executor.flushAndCancel()
+        // A voice interrupt ends the current batch but the run continues, so
+        // clear the latch again or no later action would ever fire.
+        executor.rearm()
         client.injectUserText(phrase)
     }
 
@@ -243,13 +292,26 @@ final class AgentLoop {
         running = false
         monitor.stop()
         voice?.stop()
-        Task { await recorder.stop() }
         hud.clear()
-        NSApplication.shared.stop(nil)
+        Task {
+            await recorder.stop()
+            // NSApplication only honors `stop` when it next handles an event,
+            // and an accessory app with a click-through window receives
+            // almost none, so terminate explicitly instead of risking a hang.
+            await MainActor.run { exit(0) }
+        }
     }
 }
 
 // MARK: - Entry
+
+// Line-buffer stdout: a piped or redirected run should show progress as it
+// happens rather than losing everything if the process is stopped.
+setlinebuf(stdout)
+
+if CommandLine.arguments.contains("--selftest") {
+    exit(await SelfTest.run())
+}
 
 let options = parseCLI()
 

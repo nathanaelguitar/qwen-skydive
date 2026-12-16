@@ -44,7 +44,7 @@ public final class ActionExecutor: @unchecked Sendable {
     /// finishes or as soon as a cancel arrives.
     public func execute(_ actions: [AgentAction]) async {
         for action in actions {
-            if isCancelled { return }
+            if isCancelled || Task.isCancelled { return }
             await run(action)
         }
     }
@@ -60,11 +60,17 @@ public final class ActionExecutor: @unchecked Sendable {
 
         switch action.kind {
         case .click:
-            if let point = mappedPoint(action.point2D) { fireClick(button: .left, at: point, count: 1) }
+            if let point = mappedPoint(action.point2D) {
+                await fireClick(button: .left, at: point, count: 1)
+            }
         case .doubleClick:
-            if let point = mappedPoint(action.point2D) { fireClick(button: .left, at: point, count: 2) }
+            if let point = mappedPoint(action.point2D) {
+                await fireClick(button: .left, at: point, count: 2)
+            }
         case .rightClick:
-            if let point = mappedPoint(action.point2D) { fireClick(button: .right, at: point, count: 1) }
+            if let point = mappedPoint(action.point2D) {
+                await fireClick(button: .right, at: point, count: 1)
+            }
         case .type:
             if let text = action.text, !text.isEmpty { typeText(text) }
         case .keyPress:
@@ -73,6 +79,8 @@ public final class ActionExecutor: @unchecked Sendable {
             scroll(amount: action.amount ?? 0)
         case .wait:
             let seconds = min(max(action.duration ?? 0.5, 0.05), 10.0)
+            // Sleeps are cancellation-aware: the kill switch must cut a wait
+            // short, not let it run out its full duration.
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         }
     }
@@ -85,13 +93,23 @@ public final class ActionExecutor: @unchecked Sendable {
         lock.lock(); pendingCount -= 1; lock.unlock()
     }
 
-    /// Normalized 0..1000 coordinates -> main-display pixels (top-left origin).
+    /// Normalized 0..1000 coordinates (0,0 top-left) -> CoreGraphics global
+    /// points, which is the space `CGEvent` and `CGWarpMouseCursorPosition`
+    /// use: origin at the main display's top-left with y increasing downward.
+    ///
+    /// `CGDisplayBounds` is already in that space, so no flip is needed and
+    /// this stays correct on any display geometry. Using `NSScreen` here was
+    /// wrong twice over: its y origin is bottom-left, and `NSScreen.main`
+    /// means "screen with the key window", which is not necessarily the
+    /// display being captured.
     private func mappedPoint(_ point: [Double]?) -> CGPoint? {
         guard let point, point.count == 2 else { return nil }
-        guard let screen = NSScreen.main else { return nil }
-        let frame = screen.frame
-        let x = frame.minX + (frame.width * CGFloat(min(max(point[0], 0), 1000) / 1000.0))
-        let y = frame.minY + (frame.height * (1.0 - CGFloat(min(max(point[1], 0), 1000) / 1000.0)))
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let normalizedX = CGFloat(min(max(point[0], 0), 1000) / 1000.0)
+        let normalizedY = CGFloat(min(max(point[1], 0), 1000) / 1000.0)
+        let x = bounds.minX + (bounds.width * normalizedX)
+        let y = bounds.minY + (bounds.height * normalizedY)
         return CGPoint(x: x, y: y)
     }
 
@@ -100,7 +118,7 @@ public final class ActionExecutor: @unchecked Sendable {
         print("[action] \(mode) \(action.kind.rawValue)\(detail.isEmpty ? "" : " — \(detail)")")
     }
 
-    private func fireClick(button: CGMouseButton, at point: CGPoint, count: Int) {
+    private func fireClick(button: CGMouseButton, at point: CGPoint, count: Int) async {
         guard config.live else {
             log(AgentAction(kind: count == 2 ? .doubleClick : (button == .right ? .rightClick : .click),
                             point2D: nil), "at (\(Int(point.x)), \(Int(point.y)))")
@@ -108,14 +126,20 @@ public final class ActionExecutor: @unchecked Sendable {
         }
         let source = CGEventSource(stateID: .combinedSessionState)
         CGWarpMouseCursorPosition(point)
-        for _ in 0..<count {
+        for clickIndex in 0..<count {
             guard let down = CGEvent(mouseEventSource: source, mouseType: button == .right ? .rightMouseDown : .leftMouseDown,
                                      mouseCursorPosition: point, mouseButton: button),
                   let up = CGEvent(mouseEventSource: source, mouseType: button == .right ? .rightMouseUp : .leftMouseUp,
                                    mouseCursorPosition: point, mouseButton: button) else { continue }
+            // Apps distinguish a double click from two single clicks by the
+            // click-state field, so set it explicitly.
+            let clickState = Int64(clickIndex + 1)
+            down.setIntegerValueField(.mouseEventClickState, value: clickState)
+            up.setIntegerValueField(.mouseEventClickState, value: clickState)
             down.post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 20_000_000)
             up.post(tap: .cghidEventTap)
-            usleep(60_000)
+            try? await Task.sleep(nanoseconds: 40_000_000)
         }
     }
 
@@ -123,14 +147,23 @@ public final class ActionExecutor: @unchecked Sendable {
         guard config.live else { log(AgentAction(kind: .type), "\"\(text.prefix(40))\""); return }
         let source = CGEventSource(stateID: .combinedSessionState)
         let utf16 = Array(text.utf16)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return }
-        utf16.withUnsafeBufferPointer { buffer in
-            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
-            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+        // A single keyboard event carries at most about 20 UTF-16 units, so
+        // longer strings have to go out in chunks or they get truncated.
+        let chunkSize = 20
+        var offset = 0
+        while offset < utf16.count {
+            let end = min(offset + chunkSize, utf16.count)
+            let chunk = Array(utf16[offset..<end])
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return }
+            chunk.withUnsafeBufferPointer { buffer in
+                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+            }
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+            offset = end
         }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
     }
 
     private func fireKey(keycode: CGKeyCode) {
@@ -151,8 +184,12 @@ public final class ActionExecutor: @unchecked Sendable {
             return
         }
         let source = CGEventSource(stateID: .combinedSessionState)
+        // The prompt tells the model that positive scrolls down, but a
+        // positive CGEvent wheel1 scrolls up, so the sign is inverted here.
+        // Clamp before narrowing: Int32(_:) traps on out-of-range input.
+        let lines = Int32(min(max(-amount, -1_000), 1_000))
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line,
-                                  wheelCount: 1, wheel1: Int32(amount), wheel2: 0, wheel3: 0) else { return }
+                                  wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else { return }
         event.post(tap: .cghidEventTap)
     }
 

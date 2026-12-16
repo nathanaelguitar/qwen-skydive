@@ -19,6 +19,10 @@ public final class VoiceInputManager {
     nonisolated(unsafe) private var task: SFSpeechRecognitionTask?
     private let onSteering: (String) -> Void
     nonisolated(unsafe) public private(set) var isListening = false
+    /// True between `start()` and `stop()`. The recognizer restarts after
+    /// silence or an error only while this is set, so a finished run never
+    /// reopens the microphone.
+    nonisolated(unsafe) private var wantsListening = false
 
     public init(onSteering: @escaping @Sendable (String) -> Void) {
         self.onSteering = onSteering
@@ -32,22 +36,29 @@ public final class VoiceInputManager {
     /// Requests speech permission once, then starts continuous listening.
     /// Safe to call repeatedly.
     public func start() {
-        guard let recognizer else {
+        guard recognizer != nil else {
             report("skydive: no speech recognizer available — voice steering off.")
             return
         }
-        SFSpeechRecognizer.requestAuthorization { status in
+        wantsListening = true
+        // The authorization handler does not run on the recognizer queue or
+        // the main queue. Marking the closure `@Sendable` keeps it
+        // non-isolated (no main-actor runtime check), and the explicit hop
+        // re-enters the actor to do the work.
+        SFSpeechRecognizer.requestAuthorization { @Sendable status in
             Task { @MainActor in
                 guard status == .authorized else {
                     self.report("skydive: speech recognition not authorized (\(status.rawValue)) — voice steering off.")
                     return
                 }
+                guard let recognizer = self.recognizer else { return }
                 self.beginListening(with: recognizer)
             }
         }
     }
 
     public func stop() {
+        wantsListening = false
         task?.cancel()
         task = nil
         request = nil
@@ -56,14 +67,21 @@ public final class VoiceInputManager {
         isListening = false
     }
 
+    /// Appends captured audio to the live request. Called from the audio
+    /// thread, hence `nonisolated`.
+    nonisolated func appendAudio(_ buffer: AVAudioPCMBuffer) {
+        request?.append(buffer)
+    }
+
     private func beginListening(with recognizer: SFSpeechRecognizer) {
-        guard !isListening, recognizer.isAvailable else { return }
-        AVAudioApplication.requestRecordPermission { granted in
+        guard wantsListening, !isListening, recognizer.isAvailable else { return }
+        AVAudioApplication.requestRecordPermission { @Sendable granted in
             Task { @MainActor in
                 guard granted else {
                     self.report("skydive: microphone permission denied — voice steering off.")
                     return
                 }
+                guard let recognizer = self.recognizer else { return }
                 self.runRecognition(with: recognizer)
             }
         }
@@ -77,13 +95,18 @@ public final class VoiceInputManager {
             return
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = false
+        // Partial results let a spoken phrase steer the run as it is said
+        // instead of after the recognizer decides the utterance ended.
+        request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
 
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak request] buffer, _ in
-            request?.append(buffer)
+        // The tap runs on an audio thread; `appendAudio` is nonisolated and
+        // reaches the request through an unsafe property rather than the
+        // actor, so no main-actor check can trip here.
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable [weak self] buffer, _ in
+            self?.appendAudio(buffer)
         }
 
         audioEngine.prepare()
@@ -94,24 +117,48 @@ public final class VoiceInputManager {
             return
         }
 
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             guard let self else { return }
-            if let result, result.isFinal, !result.bestTranscription.formattedString.isEmpty {
+            if let result, !result.bestTranscription.formattedString.isEmpty {
                 let phrase = result.bestTranscription.formattedString
-                Task { @MainActor in self.onSteering(phrase) }
+                let isFinal = result.isFinal
+                Task { @MainActor in self.handlePhrase(phrase, isFinal: isFinal) }
             }
-            if error != nil {
-                // Recognition ended (silence, error, or restart); restart it
-                // so steering stays live for the whole run.
-                Task { @MainActor in
-                    self.teardownEngine()
-                    if self.isListening || self.task == nil {
-                        if let recognizer = self.recognizer { self.beginListening(with: recognizer) }
-                    }
-                }
+            if error != nil || (result?.isFinal ?? false) {
+                // Silence or an error ended this recognition session. Restart
+                // only while the run still wants the microphone.
+                Task { @MainActor in self.restartIfWanted() }
             }
         }
         isListening = true
+    }
+
+    /// Delivers a recognized phrase, tracking the last partial so a final
+    /// result that repeats it does not steer the run twice.
+    private var lastDelivered: String = ""
+
+    private func handlePhrase(_ phrase: String, isFinal: Bool) {
+        if isFinal {
+            if !lastDelivered.isEmpty, phrase.hasPrefix(lastDelivered) || lastDelivered.hasPrefix(phrase) {
+                lastDelivered = ""
+                return
+            }
+            lastDelivered = ""
+            onSteering(phrase)
+        } else if phrase.count > lastDelivered.count + 12 {
+            // A partial that has grown substantially is worth acting on now.
+            lastDelivered = phrase
+            onSteering(phrase)
+        }
+    }
+
+    private func restartIfWanted() {
+        teardownEngine()
+        isListening = false
+        guard wantsListening, let recognizer, recognizer.isAvailable else { return }
+        // A failed restart must not spin: the tap installation and engine
+        // start report their own errors and leave `isListening` false.
+        runRecognition(with: recognizer)
     }
 
     private func teardownEngine() {

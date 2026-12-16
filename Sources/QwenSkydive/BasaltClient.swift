@@ -50,7 +50,24 @@ public final class BasaltClient: @unchecked Sendable {
         let tail = Array(history.suffix(keep * 2))
         var pruned: [ChatMessage] = Array(system)
         if let goal, !tail.contains(where: { $0.text == goal.text }) { pruned.append(goal) }
-        pruned.append(contentsOf: tail)
+        // Only the newest clip stays as video; older turns become a short
+        // placeholder so the request does not carry several base64 MP4s and
+        // the server's prefix cache stays lean.
+        var seenVideo = false
+        for var message in tail.reversed() {
+            if message.videoBase64 != nil {
+                if seenVideo {
+                    message.videoBase64 = nil
+                    message.text = message.text ?? "(earlier screen clip omitted)"
+                }
+                seenVideo = true
+            }
+            pruned.append(message)
+        }
+        // The loop above walked the tail backwards to find the newest clip;
+        // restore chronological order.
+        let headCount = pruned.count - tail.count
+        pruned = Array(pruned.prefix(headCount)) + pruned.suffix(tail.count).reversed()
         history = pruned
     }
 
@@ -70,9 +87,13 @@ public final class BasaltClient: @unchecked Sendable {
 
     private func requestBody(videoBase64: String) throws -> Data {
         try lock.withLock {
-            history.append(ChatMessage(role: .user, videoBase64: videoBase64))
-            pruneLocked()
-            let messages: [[String: any Sendable]] = history.map { msg in
+            // Build the body from history plus the clip without committing the
+            // turn. The user/assistant pair is appended together only after a
+            // reply arrives, so a failed or cancelled request leaves no
+            // dangling user message and never puts two user turns in a row.
+            var prospective = history
+            prospective.append(ChatMessage(role: .user, videoBase64: videoBase64))
+            let messages: [[String: any Sendable]] = prospective.map { msg in
                 ["role": msg.role.rawValue, "content": contentBlocks(msg)]
             }
             let body: [String: any Sendable] = [
@@ -84,6 +105,15 @@ public final class BasaltClient: @unchecked Sendable {
                 "stream": false,
             ]
             return try JSONSerialization.data(withJSONObject: body, options: [])
+        }
+    }
+
+    /// Commits a completed exchange to history.
+    private func commitTurn(videoBase64: String, reply: String) {
+        lock.withLock {
+            history.append(ChatMessage(role: .user, videoBase64: videoBase64))
+            history.append(ChatMessage(role: .assistant, text: reply))
+            pruneLocked()
         }
     }
 
@@ -157,9 +187,7 @@ public final class BasaltClient: @unchecked Sendable {
               var parsed = try? JSONDecoder().decode(AgentResponse.self, from: jsonData)
         else {
             // Remember the malformed turn so the model can correct itself.
-            lock.withLock {
-                history.append(ChatMessage(role: .assistant, text: raw))
-            }
+            commitTurn(videoBase64: videoBase64, reply: raw)
             throw ClientError("model did not return the JSON schema: \(raw.prefix(200))")
         }
         parsed.actions.removeAll { action in
@@ -168,9 +196,7 @@ public final class BasaltClient: @unchecked Sendable {
             }
             return false
         }
-        lock.withLock {
-            history.append(ChatMessage(role: .assistant, text: raw))
-        }
+        commitTurn(videoBase64: videoBase64, reply: raw)
         return parsed
     }
 }

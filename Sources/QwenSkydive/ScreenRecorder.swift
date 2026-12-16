@@ -36,6 +36,13 @@ final class FrameRing: @unchecked Sendable {
         return Array(entries.filter { $0.at >= cutoff }.suffix(maxFrames))
     }
 
+    /// The most recent frame, if any. Used to keep a clip alive when the
+    /// screen is static and SCStream stops delivering images.
+    func latest() -> Entry? {
+        lock.lock(); defer { lock.unlock() }
+        return entries.last
+    }
+
     var isEmpty: Bool {
         lock.lock(); defer { lock.unlock() }
         return entries.isEmpty
@@ -50,17 +57,14 @@ final class FrameRing: @unchecked Sendable {
 final class H264ClipEncoder: @unchecked Sendable {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
-    private var vtSession: VTCompressionSession?
+    private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let outputURL: URL
-    private let frameTimescale: Int32
-    private var framesEncoded = 0
+    private let frameTimescale: CMTimeScale = 1000
     private var finished = false
 
-    enum EncoderError: Error { case writerSetup, vtSession(OSStatus) }
+    enum EncoderError: Error { case writerSetup, appendFailed }
 
     init(width: Int, height: Int, fps: Double) throws {
-        self.frameTimescale = 1000
-        let millis = Int32((1000.0 / fps).rounded())
         self.outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("qwen-skydive-\(UUID().uuidString).mp4")
         do {
@@ -68,50 +72,34 @@ final class H264ClipEncoder: @unchecked Sendable {
         } catch {
             throw EncoderError.writerSetup
         }
-        input = AVAssetWriterInput(mediaType: .video, outputSettings: nil)
-        input.expectsMediaDataInRealTime = true
-        _ = width
-        _ = height
+
+        // The writer input does the H.264 encode itself. A passthrough input
+        // (outputSettings: nil) needs a source format hint and aborts the
+        // process without one, so encode here instead: real-time, no frame
+        // reordering, and a keyframe cadence suited to short clips.
+        let compression: [String: Any] = [
+            kVTCompressionPropertyKey_RealTime as String: true,
+            kVTCompressionPropertyKey_ProfileLevel as String: kVTProfileLevel_H264_Main_AutoLevel,
+            kVTCompressionPropertyKey_AllowFrameReordering as String: false,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval as String: Int(fps.rounded()) * 2,
+            kVTCompressionPropertyKey_AverageBitRate as String: 2_500_000,
+        ]
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: compression,
+        ]
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        guard writer.canAdd(input) else { throw EncoderError.writerSetup }
         writer.add(input)
-
-        var session: VTCompressionSession?
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        let status = VTCompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            width: Int32(width), height: Int32(height),
-            codecType: kCMVideoCodecType_H264,
-            encoderSpecification: nil,
-            imageBufferAttributes: nil,
-            compressedDataAllocator: nil,
-            outputCallback: { refcon, _, encodeStatus, _, sampleBuffer in
-                guard encodeStatus == noErr, let sampleBuffer, let refcon else { return }
-                let encoder = Unmanaged<H264ClipEncoder>.fromOpaque(refcon).takeUnretainedValue()
-                encoder.emit(sampleBuffer)
-            },
-            refcon: context,
-            compressionSessionOut: &session)
-        guard status == noErr, let session else { throw EncoderError.vtSession(status) }
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime,
-                             value: kCFBooleanTrue)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel,
-                             value: kVTProfileLevel_H264_Main_AutoLevel)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                             value: Int32(millis * 2) as CFTypeRef)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate,
-                             value: Int(2_500_000) as CFTypeRef)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering,
-                             value: kCFBooleanFalse)
-        self.vtSession = session
-    }
-
-    /// Presentation-time bookkeeping for frames fed in order.
-    private func emit(_ sampleBuffer: CMSampleBuffer) {
-        // The sample is already H.264 from the VT session, so it goes
-        // straight to the writer input (nil outputSettings = passthrough).
-        // Timing rides in the sample buffer's attachments, set from the
-        // counter-based PTS passed at encode time.
-        input.append(sampleBuffer)
-        framesEncoded += 1
+        adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String:
+                    Int(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            ])
     }
 
     func start() throws {
@@ -119,19 +107,19 @@ final class H264ClipEncoder: @unchecked Sendable {
         writer.startSession(atSourceTime: .zero)
     }
 
-    func append(_ buffer: CVPixelBuffer) {
-        guard let vtSession else { return }
-        let pts = CMTimeMake(value: Int64(framesEncoded + 1), timescale: 1000)
-        let status = VTCompressionSessionEncodeFrame(
-            vtSession,
-            imageBuffer: buffer,
-            presentationTimeStamp: pts,
-            duration: CMTime(value: 1, timescale: 1000),
-            frameProperties: nil,
-            sourceFrameRefcon: nil,
-            infoFlagsOut: nil)
-        if status != noErr {
-            FileHandle.standardError.write(Data("skydive: VT encode frame failed \(status)\n".utf8))
+    /// Appends one frame at an explicit presentation time (seconds from the
+    /// first frame of the clip). Waits for the input to accept data rather
+    /// than dropping frames, since the encode runs ahead of wall clock.
+    func append(_ buffer: CVPixelBuffer, at seconds: Double) throws {
+        let pts = CMTime(seconds: seconds, preferredTimescale: frameTimescale)
+        var waited = 0
+        while !input.isReadyForMoreMediaData {
+            if waited > 2_000 { throw EncoderError.appendFailed }
+            usleep(2_000)
+            waited += 1
+        }
+        guard adaptor.append(buffer, withPresentationTime: pts) else {
+            throw EncoderError.appendFailed
         }
     }
 
@@ -139,10 +127,6 @@ final class H264ClipEncoder: @unchecked Sendable {
     func finish() async throws -> Data {
         guard !finished else { throw EncoderError.writerSetup }
         finished = true
-        if let vtSession {
-            VTCompressionSessionCompleteFrames(vtSession,
-                                               untilPresentationTimeStamp: CMTimeMake(value: Int64(framesEncoded + 8), timescale: 1000))
-        }
         input.markAsFinished()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             writer.finishWriting {
@@ -155,10 +139,6 @@ final class H264ClipEncoder: @unchecked Sendable {
         }
         defer { try? FileManager.default.removeItem(at: outputURL) }
         return try Data(contentsOf: outputURL)
-    }
-
-    deinit {
-        if let vtSession { VTCompressionSessionInvalidate(vtSession) }
     }
 }
 
@@ -181,8 +161,13 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var previousLuma: [UInt8]?
     private let lumaGridWidth = 160
     private let lumaGridHeight = 90
+    // Written on the capture queue, read by the agent loop, so guarded by
+    // `stateLock` rather than left to the unchecked-Sendable claim.
+    private let stateLock = NSLock()
     private var significantSinceLastSend = false
     private var lastSendDate = Date.distantPast
+    /// Last frame seen, kept so a static screen can still produce a clip.
+    private var lastTargetBuffer: CVPixelBuffer?
 
     public enum RecorderError: Error, CustomStringConvertible {
         case noDisplay
@@ -225,15 +210,29 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
             throw RecorderError.captureFailed(
                 "Screen Recording permission is required (System Settings -> Privacy & Security -> Screen Recording). \(error.localizedDescription)")
         }
-        guard let display = content.displays.first else { throw RecorderError.noDisplay }
+        // Capture the same display the executor maps clicks onto. SCShareableContent
+        // does not promise that the main display comes first, so match by ID.
+        let mainDisplayID = CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == mainDisplayID })
+            ?? content.displays.first else { throw RecorderError.noDisplay }
 
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        // Exclude this process so the HUD never appears in a clip and never
+        // counts as a screen change.
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let ownApps = content.applications.filter { $0.processID == selfPID }
+        let filter = SCContentFilter(display: display,
+                                     excludingApplications: ownApps,
+                                     exceptingWindows: [])
         let streamConfig = SCStreamConfiguration()
         streamConfig.width = config.captureWidth
         streamConfig.height = config.captureHeight
         streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(3, min(4, config.fps))))
         streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
         streamConfig.showsCursor = false
+        // Stretch to the 1280x720 capture instead of letterboxing. The model's
+        // 0..1000 grid is mapped onto the full display rectangle, so bars at
+        // the sides would offset every click.
+        streamConfig.preservesAspectRatio = false
 
         let newStream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
@@ -250,12 +249,19 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     // MARK: SCStream delegate / output
 
     public nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen,
-              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+        guard type == .screen else { return }
+        // SCStream sends idle notifications with no image when nothing has
+        // changed. Keep the previous frame rather than dropping the sample so
+        // a settled screen still has a clip to send.
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let target = downsampledBuffer(from: pixelBuffer)
-        else { return }
+        else {
+            if let last = lastTargetBuffer { ring.append(.init(buffer: last, at: Date())) }
+            return
+        }
         let now = Date()
         if let grid = lumaOf(target) { updateDelta(with: grid) }
+        lastTargetBuffer = target
         ring.append(.init(buffer: target, at: now))
     }
 
@@ -273,8 +279,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         let image = CIImage(cvPixelBuffer: source)
         let scaleX = CGFloat(config.captureWidth) / image.extent.width
         let scaleY = CGFloat(config.captureHeight) / image.extent.height
-        let scale = min(scaleX, scaleY)
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        // Stretch, matching `preservesAspectRatio = false` above: the model
+        // must see the same full-frame geometry the coordinates map onto.
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
         ciContext.render(scaled, to: target)
         return target
     }
@@ -310,7 +317,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         let mean = Double(total) / Double(grid.count)
         if mean > config.deltaThreshold {
-            significantSinceLastSend = true
+            stateLock.lock(); significantSinceLastSend = true; stateLock.unlock()
         }
     }
 
@@ -319,11 +326,14 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// True when a clip should be sent now: significant on-screen change
     /// since the last send, or the 1.5 s heartbeat elapsed.
     public func consumeTrigger(now: Date = Date()) -> Bool {
-        significantSinceLastSend || now.timeIntervalSince(lastSendDate) >= config.heartbeatSeconds
+        stateLock.lock(); defer { stateLock.unlock() }
+        return significantSinceLastSend
+            || now.timeIntervalSince(lastSendDate) >= config.heartbeatSeconds
     }
 
     /// Call after a clip has been captured and sent (or dropped).
     public func markSent() {
+        stateLock.lock(); defer { stateLock.unlock() }
         lastSendDate = Date()
         significantSinceLastSend = false
     }
@@ -331,15 +341,28 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Assembles the last 1.0-1.5 s of frames into an in-memory H.264 MP4.
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
-        let frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
-        guard !frames.isEmpty else { throw RecorderError.emptyBuffer }
+        var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
+        if frames.isEmpty {
+            // Static screen with nothing delivered inside the window: reuse
+            // the last frame so the heartbeat still reports the screen.
+            guard let last = ring.latest() else { throw RecorderError.emptyBuffer }
+            let synthetic = max(2, Int((config.clipMinSeconds * config.fps).rounded()))
+            frames = (0..<synthetic).map { index in
+                FrameRing.Entry(buffer: last.buffer,
+                                at: last.at.addingTimeInterval(-Double(synthetic - index) / config.fps))
+            }
+        }
+        guard let first = frames.first else { throw RecorderError.emptyBuffer }
 
         let encoder = try H264ClipEncoder(width: config.captureWidth,
                                           height: config.captureHeight,
                                           fps: config.fps)
         try encoder.start()
+        // Presentation times come from the real capture clock, so a 1.5 s
+        // window encodes as 1.5 s of video at the measured cadence.
+        let base = first.at
         for frame in frames {
-            encoder.append(frame.buffer)
+            try encoder.append(frame.buffer, at: frame.at.timeIntervalSince(base))
         }
         markSent()
         return try await encoder.finish()

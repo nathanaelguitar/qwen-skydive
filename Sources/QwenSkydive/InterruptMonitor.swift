@@ -36,6 +36,18 @@ public final class InterruptMonitor {
     @discardableResult
     public func start() -> Bool {
         guard eventTap == nil else { return isActive }
+        // `CGEvent.tapCreate` blocks until the Input Monitoring prompt is
+        // answered, which hangs startup with no output when nobody is at the
+        // screen. Ask the cheap preflight question first and report instead.
+        guard CGPreflightListenEventAccess() else {
+            FileHandle.standardError.write(Data(
+                """
+                skydive: kill switch unavailable — Input Monitoring permission is not granted.
+                Enable it in System Settings -> Privacy & Security -> Input Monitoring \
+                (or Accessibility for this binary), then restart.\n
+                """.utf8))
+            return false
+        }
         let mask = (1 << CGEventType.keyDown.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard userInfo != nil else { return Unmanaged.passUnretained(event) }

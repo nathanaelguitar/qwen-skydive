@@ -51,9 +51,10 @@ swift run qwen-skydive --live --goal "Open the settings window and turn on dark 
 | Control | What it does |
 |---|---|
 | **Dry run by default** | `CGEvent`s are never fired without `--live`. Intended clicks render as reticles on the HUD instead. |
-| **Double-Esc kill switch** | Press Esc twice within 0.4 s anywhere on the system. In-flight requests are cancelled and the action queue is flushed. |
+| **Double-Esc kill switch** | Press Esc twice within 0.4 s anywhere on the system. In-flight requests are cancelled, the running action batch is cancelled, and the queue is flushed. |
+| **No live run without a stop button** | If the kill-switch tap cannot be installed, `--live` refuses to start and says why. Dry run continues. |
 | **Click-through HUD** | A borderless always-on-top window that ignores mouse events. It shows target rings, the current status badge, and token/latency telemetry, so you can watch it work. |
-| **Voice steering** | `--voice` listens for a spoken instruction and injects it as a mid-task interrupt, without stopping the run. |
+| **Voice steering** | `--voice` listens for a spoken instruction, cancels the current batch, and makes the phrase the next instruction. The run continues. |
 | **Bounded batches** | Actions execute sequentially with a cancel check between each one, so a kill switch never lands mid-drag. |
 
 ## Permissions
@@ -61,9 +62,13 @@ swift run qwen-skydive --live --goal "Open the settings window and turn on dark 
 Grant these once, in **System Settings → Privacy & Security**:
 
 - **Screen Recording**, for the `SCStream` capture. Without it the app captures nothing.
-- **Accessibility**, for the global double-Esc tap. Without it the kill switch reports itself
-  inactive and the run continues; everything else still works.
+- **Input Monitoring** (or **Accessibility**), for the global double-Esc tap. Without it the kill
+  switch reports itself inactive, a dry run continues, and `--live` refuses to start.
+- **Accessibility** is also what lets a live run post synthetic mouse and keyboard events.
 - **Microphone** and **Speech Recognition**, only if you pass `--voice`.
+
+The binary embeds an `Info.plist` with the microphone and speech usage strings, so macOS can put
+those prompts on screen instead of aborting the process.
 
 ## CLI
 
@@ -79,7 +84,20 @@ qwen-skydive --goal "<task>" [options]
   --reasoning <none|low> reasoning effort (default none)
   --live                actually fire CGEvents (default is dry-run)
   --voice               enable voice steering interrupts
+  --selftest            check the clip encoder without screen or network access
 ```
+
+## Verifying the build
+
+```sh
+swift build
+swift run qwen-skydive --selftest
+```
+
+`--selftest` drives the shipped encoder with five synthetic frames and inspects the resulting MP4:
+it checks the byte count, a 1.25 s duration for five frames at 4 fps, and a 1280×720 video track.
+It needs no screen permission and no server, so it is the fastest way to confirm the clip pipeline
+works on a machine.
 
 ## How a turn works
 
@@ -108,6 +126,8 @@ qwen-skydive --goal "<task>" [options]
 | `InterruptMonitor.swift` | Global double-Esc kill switch |
 | `VoiceInputManager.swift` | On-device `SFSpeechRecognizer` voice steering |
 | `SystemPrompt.swift` | System prompt tuned for `point_2d` grounding and batched actions |
+| `SelfTest.swift` | `--selftest`: encodes synthetic frames and validates the resulting clip |
+| `Resources/Info.plist` | Embedded privacy usage strings and bundle metadata |
 
 ## Requirements
 
