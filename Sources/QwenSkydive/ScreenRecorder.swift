@@ -220,9 +220,17 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         // counts as a screen change.
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let ownApps = content.applications.filter { $0.processID == selfPID }
+        // A bare SwiftPM executable is not always listed as an application, so
+        // also drop any of our own windows; if neither list matches, the HUD
+        // would be recorded and would retrigger clips, so say so.
+        let ownWindows = content.windows.filter { $0.owningApplication?.processID == selfPID }
+        if ownApps.isEmpty && ownWindows.isEmpty {
+            FileHandle.standardError.write(Data(
+                "skydive: could not identify this app in the capture list; the HUD may appear in clips.\n".utf8))
+        }
         let filter = SCContentFilter(display: display,
                                      excludingApplications: ownApps,
-                                     exceptingWindows: [])
+                                     exceptingWindows: ownWindows)
         let streamConfig = SCStreamConfiguration()
         streamConfig.width = config.captureWidth
         streamConfig.height = config.captureHeight
@@ -342,10 +350,11 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
         var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
-        if frames.isEmpty {
+        if frames.count < 2 {
             // Static screen with nothing delivered inside the window: reuse
-            // the last frame so the heartbeat still reports the screen.
-            guard let last = ring.latest() else { throw RecorderError.emptyBuffer }
+            // the last frame so the heartbeat still reports the screen. A
+            // single frame would otherwise encode as a ~1 frame clip.
+            guard let last = frames.last ?? ring.latest() else { throw RecorderError.emptyBuffer }
             let synthetic = max(2, Int((config.clipMinSeconds * config.fps).rounded()))
             frames = (0..<synthetic).map { index in
                 FrameRing.Entry(buffer: last.buffer,

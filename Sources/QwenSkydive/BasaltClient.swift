@@ -93,8 +93,15 @@ public final class BasaltClient: @unchecked Sendable {
             // dangling user message and never puts two user turns in a row.
             var prospective = history
             prospective.append(ChatMessage(role: .user, videoBase64: videoBase64))
-            let messages: [[String: any Sendable]] = prospective.map { msg in
-                ["role": msg.role.rawValue, "content": contentBlocks(msg)]
+            let messages: [[String: any Sendable]] = prospective.enumerated().map { index, msg in
+                var sent = msg
+                // Only the clip captured for this turn travels as video.
+                // Anything older would double the vision tokens per request.
+                if index != prospective.count - 1, sent.videoBase64 != nil {
+                    sent.videoBase64 = nil
+                    sent.text = sent.text ?? "(earlier screen clip omitted)"
+                }
+                return ["role": sent.role.rawValue, "content": contentBlocks(sent)]
             }
             let body: [String: any Sendable] = [
                 "model": config.model,

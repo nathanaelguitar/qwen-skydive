@@ -108,8 +108,10 @@ public final class ActionExecutor: @unchecked Sendable {
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let normalizedX = CGFloat(min(max(point[0], 0), 1000) / 1000.0)
         let normalizedY = CGFloat(min(max(point[1], 0), 1000) / 1000.0)
-        let x = bounds.minX + (bounds.width * normalizedX)
-        let y = bounds.minY + (bounds.height * normalizedY)
+        // 1000 maps to the far edge, which is one pixel past the display.
+        // Clamp to the last addressable point so edge targets stay valid.
+        let x = min(bounds.maxX - 1, bounds.minX + (bounds.width * normalizedX))
+        let y = min(bounds.maxY - 1, bounds.minY + (bounds.height * normalizedY))
         return CGPoint(x: x, y: y)
     }
 
@@ -127,6 +129,9 @@ public final class ActionExecutor: @unchecked Sendable {
         let source = CGEventSource(stateID: .combinedSessionState)
         CGWarpMouseCursorPosition(point)
         for clickIndex in 0..<count {
+            // A kill switch during a double click must not send the second
+            // click.
+            if Task.isCancelled || isCancelled { return }
             guard let down = CGEvent(mouseEventSource: source, mouseType: button == .right ? .rightMouseDown : .leftMouseDown,
                                      mouseCursorPosition: point, mouseButton: button),
                   let up = CGEvent(mouseEventSource: source, mouseType: button == .right ? .rightMouseUp : .leftMouseUp,

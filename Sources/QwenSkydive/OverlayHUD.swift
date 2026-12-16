@@ -11,7 +11,11 @@ public final class OverlayHUD {
     private var hideWorkItem: DispatchWorkItem?
 
     public init() {
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        // AppKit orders `screens` with the primary display first, which is the
+        // same display CGMainDisplayID names and the executor clicks on.
+        // `NSScreen.main` means "screen with the key window" and can be a
+        // different monitor.
+        let screen = NSScreen.screens.first ?? NSScreen.main
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         canvas = HUDCanvas(frame: frame)
         window = NSWindow(contentRect: frame,

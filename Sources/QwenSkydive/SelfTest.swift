@@ -55,7 +55,8 @@ enum SelfTest {
         let duration = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
         let tracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
         let size = (try? await tracks.first?.load(.naturalSize)) ?? .zero
-        try? FileManager.default.removeItem(at: url)
+        let codec = (try? await tracks.first?.load(.formatDescriptions))?
+            .first.map { fourCC(CMFormatDescriptionGetMediaSubType($0)) } ?? "none"
 
         let expected = times.last! + 1.0 / fps
         if abs(duration - expected) > 0.15 {
@@ -65,14 +66,54 @@ enum SelfTest {
         if size.width != CGFloat(width) || size.height != CGFloat(height) {
             failures.append("track size \(Int(size.width))x\(Int(size.height)), expected \(width)x\(height)")
         }
+        if codec != "avc1" { failures.append("codec is \(codec), expected avc1 (H.264)") }
 
-        print("selftest: clip \(bytes.count) bytes, duration \(String(format: "%.3f", duration))s, track \(Int(size.width))x\(Int(size.height))")
+        // A duration check alone can pass on a clip that dropped frames, so
+        // decode the samples and verify there are five and that their
+        // presentation times are the ones handed to the encoder.
+        let sampleTimes = decodeSampleTimes(asset: asset, track: tracks.first)
+        if sampleTimes.count != times.count {
+            failures.append("\(sampleTimes.count) samples decoded, expected \(times.count)")
+        }
+        for (index, actual) in sampleTimes.enumerated() where index < times.count {
+            if abs(actual - times[index]) > 0.02 {
+                failures.append(String(format: "sample %d at %.3fs, expected %.3fs",
+                                       index, actual, times[index]))
+            }
+        }
+
+        print("selftest: clip \(bytes.count) bytes, duration \(String(format: "%.3f", duration))s, track \(Int(size.width))x\(Int(size.height)), \(sampleTimes.count) samples, codec \(codec)")
         if failures.isEmpty {
             print("selftest: OK — encoder produces a valid timed H.264 clip")
+            try? FileManager.default.removeItem(at: url)
             return 0
         }
         for failure in failures { print("selftest: FAIL — \(failure)") }
+        try? FileManager.default.removeItem(at: url)
         return 1
+    }
+
+    /// Renders a CoreMedia four-character code as text ('avc1').
+    private static func fourCC(_ code: FourCharCode) -> String {
+        let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
+        return String(bytes: bytes, encoding: .ascii) ?? "\(code)"
+    }
+
+    /// Presentation times of every decoded video sample, in order.
+    private static func decodeSampleTimes(asset: AVAsset, track: AVAssetTrack?) -> [Double] {
+        guard let track, let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let output = AVAssetReaderTrackOutput(
+            track: track,
+            outputSettings: [kCVPixelBufferPixelFormatTypeKey as String:
+                                Int(kCVPixelFormatType_32BGRA)])
+        guard reader.canAdd(output) else { return [] }
+        reader.add(output)
+        guard reader.startReading() else { return [] }
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            times.append(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)))
+        }
+        return times
     }
 
     /// A simple moving gradient in NV12 video range.

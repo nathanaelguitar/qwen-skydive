@@ -34,7 +34,9 @@ func parseCLI() -> CLIOptions {
         // `--voice`) loops forever on the same index.
         i += 1
         func value() -> String? {
-            guard i < args.count else { return nil }
+            // A following flag means this one was given no value; otherwise
+            // `--goal --live` would silently set the goal to "--live".
+            guard i < args.count, !args[i].hasPrefix("--") else { return nil }
             i += 1
             return args[i - 1]
         }
@@ -50,7 +52,14 @@ func parseCLI() -> CLIOptions {
         case "--fps":
             if let v = value(), let parsed = Double(v) { fps = parsed }
         case "--reasoning":
-            if let v = value(), let parsed = ReasoningEffort(rawValue: v) { reasoning = parsed }
+            if let v = value() {
+                guard let parsed = ReasoningEffort(rawValue: v) else {
+                    FileHandle.standardError.write(Data(
+                        "skydive: --reasoning must be none or low (got \(v))\n".utf8))
+                    exit(2)
+                }
+                reasoning = parsed
+            }
         case "--live":
             live = true
         case "--voice":
@@ -161,14 +170,14 @@ final class AgentLoop {
                     Grant Input Monitoring or Accessibility permission, then try again;
                     or run without --live to preview the plan.\n
                     """.utf8))
-                finish()
+                terminate(status: 2)
                 return
             }
             print("skydive: kill switch unavailable (no Accessibility/Input Monitoring). Dry run continues.")
         }
         if config.live && !AXIsProcessTrusted() {
             FileHandle.standardError.write(Data("skydive: --live needs Accessibility permission to post events.\n".utf8))
-            finish()
+            terminate(status: 2)
             return
         }
         hud.present(status: "starting",
@@ -180,7 +189,7 @@ final class AgentLoop {
             try await recorder.start()
         } catch {
             print("skydive: \(error)")
-            finish()
+            terminate(status: 1)
             return
         }
 
@@ -197,6 +206,10 @@ final class AgentLoop {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 continue
             }
+            // A kill switch that arrived while the clip was encoding has
+            // nothing to cancel yet; without this check the loop would send a
+            // fresh request and wait on it.
+            if interrupted { break }
 
             let request = Task<AgentResponse, Error> {
                 try await client.send(videoBase64: clip.base64EncodedString()) { seconds, tokens in
@@ -289,6 +302,10 @@ final class AgentLoop {
     }
 
     private func finish() {
+        terminate(status: 0)
+    }
+
+    private func terminate(status: Int32) {
         running = false
         monitor.stop()
         voice?.stop()
@@ -298,7 +315,7 @@ final class AgentLoop {
             // NSApplication only honors `stop` when it next handles an event,
             // and an accessory app with a click-through window receives
             // almost none, so terminate explicitly instead of risking a hang.
-            await MainActor.run { exit(0) }
+            await MainActor.run { exit(status) }
         }
     }
 }

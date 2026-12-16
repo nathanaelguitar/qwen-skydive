@@ -23,6 +23,10 @@ public final class VoiceInputManager {
     /// silence or an error only while this is set, so a finished run never
     /// reopens the microphone.
     nonisolated(unsafe) private var wantsListening = false
+    /// Bumped for every recognition session so late callbacks from a session
+    /// that was already replaced are ignored instead of tearing down the new
+    /// one.
+    nonisolated(unsafe) private var session = 0
 
     public init(onSteering: @escaping @Sendable (String) -> Void) {
         self.onSteering = onSteering
@@ -117,39 +121,29 @@ public final class VoiceInputManager {
             return
         }
 
+        session += 1
+        let thisSession = session
         task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             guard let self else { return }
-            if let result, !result.bestTranscription.formattedString.isEmpty {
-                let phrase = result.bestTranscription.formattedString
-                let isFinal = result.isFinal
-                Task { @MainActor in self.handlePhrase(phrase, isFinal: isFinal) }
-            }
-            if error != nil || (result?.isFinal ?? false) {
-                // Silence or an error ended this recognition session. Restart
-                // only while the run still wants the microphone.
-                Task { @MainActor in self.restartIfWanted() }
+            // Extract Sendable values here; the result object itself must not
+            // cross into the actor.
+            let phrase = result?.bestTranscription.formattedString ?? ""
+            let isFinal = result?.isFinal ?? false
+            let ended = error != nil || isFinal
+            Task { @MainActor in
+                self.receive(phrase: phrase, isFinal: isFinal, ended: ended, session: thisSession)
             }
         }
         isListening = true
     }
 
-    /// Delivers a recognized phrase, tracking the last partial so a final
-    /// result that repeats it does not steer the run twice.
-    private var lastDelivered: String = ""
-
-    private func handlePhrase(_ phrase: String, isFinal: Bool) {
-        if isFinal {
-            if !lastDelivered.isEmpty, phrase.hasPrefix(lastDelivered) || lastDelivered.hasPrefix(phrase) {
-                lastDelivered = ""
-                return
-            }
-            lastDelivered = ""
-            onSteering(phrase)
-        } else if phrase.count > lastDelivered.count + 12 {
-            // A partial that has grown substantially is worth acting on now.
-            lastDelivered = phrase
-            onSteering(phrase)
-        }
+    /// Handles one recognition callback. Only a final result steers the run:
+    /// acting on a partial would send half a sentence to the model, and the
+    /// phrase often keeps growing after it.
+    private func receive(phrase: String, isFinal: Bool, ended: Bool, session: Int) {
+        guard session == self.session else { return }
+        if isFinal, !phrase.isEmpty { onSteering(phrase) }
+        if ended { restartIfWanted() }
     }
 
     private func restartIfWanted() {
@@ -162,6 +156,8 @@ public final class VoiceInputManager {
     }
 
     private func teardownEngine() {
+        // Invalidate callbacks belonging to the session being torn down.
+        session += 1
         task?.cancel()
         task = nil
         request = nil
