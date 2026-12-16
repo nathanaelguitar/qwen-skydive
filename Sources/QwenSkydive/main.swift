@@ -53,8 +53,13 @@ func parseCLI() -> CLIOptions {
             goal = requiredValue("--goal")
         case "--endpoint":
             let v = requiredValue("--endpoint")
-            guard let url = URL(string: v) else {
-                FileHandle.standardError.write(Data("skydive: --endpoint is not a valid URL\n".utf8))
+            // URL(string:) accepts nearly anything, so insist on an http(s)
+            // URL with a host: a typo should fail here, not as a request error.
+            guard let url = URL(string: v), let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = url.host(), !host.isEmpty else {
+                FileHandle.standardError.write(Data(
+                    "skydive: --endpoint must be an http(s) URL with a host\n".utf8))
                 exit(2)
             }
             endpoint = url
