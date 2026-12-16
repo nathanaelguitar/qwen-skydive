@@ -9,10 +9,12 @@
 #   ssh spark 'bash -s' < scripts/start_spark_basalt.sh
 #
 # qwen-skydive then talks to: http://100.80.87.25:8081/v1/chat/completions
+#
+# If Basalt is already serving on the Spark (~/bin/basalt-qwen4-up status), skip this.
 set -euo pipefail
 
 ROOT="$HOME/basalt-engine/basalt-v0.7.3-linux-arm64"
-PACK="${PACK:-$HOME/qwen4-35b/basalt/Qwen4-35B-A3B-local.basalt}"
+PACK="${PACK:-$HOME/qwen4-35b/basalt/Qwen4-35B-A3B-local-df2.basalt}"   # the locally converted DFlash2 pack
 HOST="${HOST:-100.80.87.25}"          # Spark tailnet address
 PORT="${PORT:-8081}"                  # qwen-skydive default endpoint port
 
@@ -30,4 +32,5 @@ exec ./bin/basalt serve "$PACK" \
   --max-context 65536 \
   --max-running 4 \
   --ple-io direct \
-  --vision dynamic
+  --vision dynamic \
+  --fit-max-tokens
