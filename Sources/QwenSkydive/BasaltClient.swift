@@ -34,6 +34,7 @@ public final class BasaltClient: @unchecked Sendable {
     /// the last `historyExchanges` user/assistant pairs afterwards.
     public func seed(goal: String) {
         lock.withLock {
+            steering.removeAll()   // corrections belong to the conversation they were given in
             history = [
                 ChatMessage(role: .system, text: SystemPrompt.text),
                 ChatMessage(role: .user, text: "GOAL: \(goal)"),

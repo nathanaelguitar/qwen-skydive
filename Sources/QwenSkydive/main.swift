@@ -394,7 +394,7 @@ final class AgentLoop {
             // Read before capturing: a takeover while the clip is being
             // encoded must invalidate that clip.
             let epoch = planEpoch
-            plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date()
+            plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date(); plannedInterruptions = recorder.interruptionCount
             guard recorder.consumeTrigger() else {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
@@ -442,7 +442,7 @@ final class AgentLoop {
                 stalledSwitchRetries = 0
                 frontHandledAt = frontChangedAt ?? frontHandledAt
                 if interrupted { break }
-                plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date()
+                plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date(); plannedInterruptions = recorder.interruptionCount
             }
             if !recorder.isCaptureAlive {
                 stopReason = "Screen capture stopped, so I stopped. Check Screen Recording, then try again."
@@ -596,6 +596,7 @@ final class AgentLoop {
     private var observedEndpoint: URL? = Settings.shared.endpointURL
     private var plannedFront: pid_t?
     private var plannedAt = Date.distantPast
+    private var plannedInterruptions = 0
     /// When a batch was dropped because another app came to the front: planning must
     /// wait for frames of the new screen before it trusts the new front app.
     private var frontDroppedAt: Date?
@@ -619,6 +620,12 @@ final class AgentLoop {
         // the takeover monitor cancels asynchronously, so check directly too.
         if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
             client.injectUserText("(The user took control of the Mac. Ignore your last plan and plan again from the new screen.)")
+            return true
+        }
+        if config.live && recorder.interruptionCount != plannedInterruptions {
+            // Capture was interrupted (locked, asleep, blank) after this plan began.
+            client.injectUserText("(The screen was interrupted, so your remaining actions were not run. Plan again from the new screen.)")
+            plannedInterruptions = recorder.interruptionCount
             return true
         }
         if config.live && !recorder.isCaptureAlive {

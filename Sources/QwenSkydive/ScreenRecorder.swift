@@ -364,11 +364,12 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         if status == .idle {
             // An idle notice does not bring back a screen that was unavailable: only a
             // real frame (new pixels) does, so pre-suspension pixels are never reused.
-            stateLock.withLock { streamSignalDate = Date() }
+            let signalAt = Self.captureDate(of: sampleBuffer, fallback: Date())
+            stateLock.withLock { streamSignalDate = signalAt }
         } else if let status, status == .blank || status == .suspended || status == .stopped {
             // The screen is not being delivered (locked, asleep, stopped): what is in
             // the ring is stale until a real or idle frame arrives again.
-            stateLock.withLock { screenUnavailable = true }
+            stateLock.withLock { screenUnavailable = true; interruptions += 1 }
         }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
@@ -385,8 +386,11 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         // that was queued before an app switch must not look newer than the switch.
         let capturedAt = Self.captureDate(of: sampleBuffer, fallback: now)
         if let grid = lumaOf(target) { updateDelta(with: grid) }
-        stateLock.lock(); lastTargetBuffer = target; realFrameDate = capturedAt; screenUnavailable = false; stateLock.unlock()
+        stateLock.lock(); lastTargetBuffer = target; stateLock.unlock()
         ring.append(.init(buffer: target, at: now))
+        // Published only after the pixels are in the ring: a waiter that sees this
+        // time and snapshots the ring must find the frame there.
+        stateLock.withLock { realFrameDate = capturedAt; screenUnavailable = false }
     }
 
     public nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
@@ -489,6 +493,10 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     public var latestStreamSignalDate: Date? { stateLock.withLock { streamSignalDate } }
     public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil && !screenUnavailable } }
     private var screenUnavailable = false
+    /// Counts blank/suspended/stopped interruptions; a plan made before one is stale
+    /// even after capture recovers.
+    private var interruptions = 0
+    public var interruptionCount: Int { stateLock.withLock { interruptions } }
 
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
