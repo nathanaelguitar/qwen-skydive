@@ -81,6 +81,19 @@ enum SelfTest {
         e = OnboardingPolicy.evaluate(launch: snap, current: snap, constraints: preview)
         check(e.missingRequired == [.screenRecording], "restricted should count as missing")
 
+        // Relaunch arguments: order kept, --voice dropped only when skipped,
+        // hostile goal/key text survives verbatim.
+        let hostile = ["--goal", "rm -rf; $(touch pwned) `id` \"q\"", "--live", "--voice",
+                       "--api-key", "s3cr3t$HOME"]
+        check(Relaunch.relaunchArguments(from: hostile, skipVoice: false) == hostile,
+              "relaunch without skipVoice should keep arguments unchanged")
+        let stripped = Relaunch.relaunchArguments(from: hostile, skipVoice: true)
+        check(stripped == ["--goal", "rm -rf; $(touch pwned) `id` \"q\"", "--live",
+                           "--api-key", "s3cr3t$HOME"],
+              "relaunch with skipVoice should remove only --voice")
+        check(Relaunch.relaunchArguments(from: ["--goal", "--voice"], skipVoice: true)
+              == ["--goal"], "value-less trailing --voice should be removed")
+
         print("selftest: permissions \(checks - failures.count)/\(checks) checks passed")
         if failures.isEmpty {
             print("selftest: OK — permission onboarding policy")

@@ -266,15 +266,20 @@ public enum Relaunch {
         return URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
     }
 
+    /// Arguments for the relaunched process: the original arguments in
+    /// order, minus `--voice` when voice was skipped.
+    public static func relaunchArguments(from arguments: [String], skipVoice: Bool) -> [String] {
+        guard skipVoice else { return arguments }
+        return arguments.filter { $0 != "--voice" }
+    }
+
     /// Starts a detached helper that waits for this process to exit and then
     /// execs the same binary with the same arguments and environment.
     /// Removes `--voice` when `skipVoice` is true.
     public static func restart(skipVoice: Bool) {
         let executable = executableURL()
-        var args = Array(CommandLine.arguments.dropFirst())
-        if skipVoice {
-            args.removeAll { $0 == "--voice" }
-        }
+        let args = relaunchArguments(from: Array(CommandLine.arguments.dropFirst()),
+                                     skipVoice: skipVoice)
         let pid = ProcessInfo.processInfo.processIdentifier
         // Positional parameters only: the goal text and API key are never
         // interpolated into shell code.

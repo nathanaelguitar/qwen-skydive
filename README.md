@@ -63,8 +63,9 @@ On first run, qwen-skydive opens a setup window listing the permissions the sele
 It asks macOS for them one at a time, rechecks them live, and continues on its own once they are
 granted. Because macOS only applies a new Screen Recording grant to a fresh process, the app
 relaunches itself with the same arguments after that permission is turned on. If `--voice` was
-passed and Microphone or Speech Recognition is still missing, the window offers **Continue
-without voice** and restarts without `--voice`.
+passed and Microphone or Speech Recognition is still missing once the required permissions are
+on, the window offers **Continue without voice**: the run continues without voice steering, and
+that also applies to the relaunch (which is started without `--voice`).
 
 - **Screen Recording** is always required, even for a dry run — without it there is no frame to
   send to the model.
@@ -73,7 +74,8 @@ without voice** and restarts without `--voice`.
   kill-switch tap cannot actually be installed.
 - `--voice` also asks for **Microphone** and **Speech Recognition**; skipping voice is one click.
 
-To check the permission state for a mode without starting a task:
+To run permission setup for a mode without starting a task (opens the setup window if anything
+is missing, exits 0 when everything is granted and 1 if cancelled):
 
 ```sh
 qwen-skydive --permissions [--live] [--voice]
@@ -87,7 +89,7 @@ those prompts on screen instead of aborting the process.
 ```
 qwen-skydive --goal "<task>" [options]
 
-  --goal <text>         the task to pursue (required)
+  --goal <text>         the task to pursue (required unless --permissions)
   --endpoint <url>      Basalt chat-completions URL
                         (env BASALT_ENDPOINT, default http://100.80.87.25:8081/v1/chat/completions)
   --model <name>        served model name (default Qwen4-35B-A3B-local)

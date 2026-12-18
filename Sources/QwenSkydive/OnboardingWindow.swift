@@ -133,6 +133,9 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private var finished = false
     private var pollTask: Task<Void, Never>?
     private var requested: Set<PermissionKind> = []
+    private var pendingRequest: PermissionKind?
+    private var pendingStatusAtRequest: PermissionStatus = .notDetermined
+    private var pendingStartedAt = Date.distantPast
     private var lastRequestAt = Date.distantPast
     private var rows: [PermissionKind: PermissionRowView] = [:]
     private var onFinish: ((Outcome) -> Void)?
@@ -188,21 +191,34 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
             row.update(status: current[kind])
         }
 
-        // Ask macOS for the next missing permission, one at a time. Screen
-        // Recording comes first because it is always required; once it is on
-        // (or already was), the live/voice permissions follow, staggered so
-        // the system dialogs never pile up.
+        // Ask macOS for the next missing permission, one at a time. A pending
+        // system prompt is answered by the user, not by a timer, so wait until
+        // its status changes; the 10 s cap is only a fallback for a dialog
+        // that was dismissed without an answer. Screen Recording comes first
+        // because it is always required.
+        if let pending = pendingRequest {
+            let resolved = current[pending] != pendingStatusAtRequest
+                || Date().timeIntervalSince(pendingStartedAt) >= 10
+            if resolved { pendingRequest = nil }
+        }
         let missing = (evaluation.required + evaluation.voiceRequirements)
             .filter { !current[$0].isGranted }
-        if let next = nextRequest(missing: missing), Date().timeIntervalSince(lastRequestAt) >= 1.6 {
+        if pendingRequest == nil, let next = nextRequest(missing: missing),
+           Date().timeIntervalSince(lastRequestAt) >= 0.5 {
             requested.insert(next)
+            pendingRequest = next
+            pendingStatusAtRequest = current[next]
+            pendingStartedAt = Date()
             lastRequestAt = Date()
             permissions.request(next)
         }
 
         // Update footer copy.
-        if evaluation.screenGrantedAfterLaunch && evaluation.hasAllRequired {
+        if evaluation.screenGrantedAfterLaunch && evaluation.hasAllRequired
+            && evaluation.missingVoice.isEmpty {
             stateLabel.stringValue = "Permissions updated. Restarting…"
+        } else if evaluation.screenGrantedAfterLaunch && evaluation.hasAllRequired {
+            stateLabel.stringValue = "Screen Recording is on. Allow voice above, or continue without voice."
         } else if evaluation.screenGrantedAfterLaunch {
             let names = evaluation.missingRequired.map(\.title).joined(separator: ", ")
             stateLabel.stringValue = "Screen Recording is on. Waiting for: \(names)."
