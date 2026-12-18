@@ -89,9 +89,15 @@ final class H264ClipEncoder: @unchecked Sendable {
 
     static func removeLeftoverClips(olderThan seconds: TimeInterval) {
         let dir = FileManager.default.temporaryDirectory
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for f in files where f.lastPathComponent.hasPrefix("qwen-skydive-") && f.pathExtension == "mp4" {
-            let modified = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []
+        for f in files where f.pathExtension == "mp4" {
+            // Exactly this encoder's naming: qwen-skydive-<UUID>.mp4, a regular file
+            // whose age is known. Anything else in the shared temp folder is not ours.
+            let name = f.deletingPathExtension().lastPathComponent
+            guard name.hasPrefix("qwen-skydive-"), UUID(uuidString: String(name.dropFirst("qwen-skydive-".count))) != nil,
+                  let values = try? f.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true, let modified = values.contentModificationDate else { continue }
             if Date().timeIntervalSince(modified) >= seconds { try? FileManager.default.removeItem(at: f) }
         }
     }

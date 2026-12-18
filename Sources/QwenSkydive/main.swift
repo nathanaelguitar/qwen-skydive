@@ -395,28 +395,25 @@ final class AgentLoop {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
             }
-            if let dropped = frontDroppedAt {
+            // Whenever another app was activated since the last plan (a batch's own click,
+            // a dialog, ⌘Tab), wait until a frame with new pixels from after the switch
+            // exists before trusting the new front app. No such frame within 2 s means
+            // the screen did not change, so the frames already held are current.
+            if config.live, frontDroppedAt != nil || (frontChangedAt ?? .distantPast) > frontHandledAt {
+                let dropped = frontDroppedAt
                 frontDroppedAt = nil
-                let wait = 0.9 - Date().timeIntervalSince(dropped)
-                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-                if interrupted { break }
-                // The new app's first frame must exist before its pid is trusted.
-                for _ in 0..<20 where (recorder.latestFrameDate ?? .distantPast) < dropped.addingTimeInterval(0.5) {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
+                if let dropped {
+                    let wait = 0.9 - Date().timeIntervalSince(dropped)
+                    if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 }
                 if interrupted { break }
-                if (recorder.latestFrameDate ?? .distantPast) < dropped.addingTimeInterval(0.5) {
-                    // Still no new pixels: do not trust the new front app yet.
-                    staleFrameRetries += 1
-                    if staleFrameRetries > 3 {
-                        stopReason = "I couldn’t get a fresh view of the new window, so I stopped."
-                        interrupt()
-                        break
+                if let changed = frontChangedAt {
+                    for _ in 0..<20 where (recorder.latestFrameDate ?? .distantPast) < changed {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
                     }
-                    frontDroppedAt = Date()
-                    continue
+                    frontHandledAt = changed
                 }
-                staleFrameRetries = 0
+                if interrupted { break }
                 plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             }
             if !recorder.isCaptureAlive {
@@ -573,7 +570,9 @@ final class AgentLoop {
     /// When a batch was dropped because another app came to the front: planning must
     /// wait for frames of the new screen before it trusts the new front app.
     private var frontDroppedAt: Date?
-    private var staleFrameRetries = 0
+    private var frontHandledAt = Date.distantPast
+    /// Last time any app was activated (frontmost app changed).
+    private var frontChangedAt: Date?
     /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
     private var modifiersHeld: Bool {
         !NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -669,6 +668,10 @@ final class AgentLoop {
         }
         self.panel = panel
         // Every way of quitting (⌘Q, menu bar, relaunch) saves a pending API key.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.frontChangedAt = Date() }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Settings.shared.persistAPIKey() }
@@ -878,6 +881,7 @@ final class AgentLoop {
         submittedEndpoint = Settings.shared.endpointURL
         DragHelper.shared.hide()   // the permission card must never sit under a running task
         stopReason = nil   // a reason left by an earlier session must not leak into this one
+        frontDroppedAt = nil
         sessionReady = false
         pendingSteering = []
         // Set up front so a Stop pressed while the session is still starting
