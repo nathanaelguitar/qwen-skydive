@@ -228,7 +228,7 @@ public final class BasaltClient: @unchecked Sendable {
         }
         // A bare "Done!" (no JSON) is the model announcing it finished: take it as done.
         let bare = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if bare.count <= 24, !bare.contains("{"), bare.lowercased().hasPrefix("done") {
+        if bare.count <= 24, !bare.contains("{"), !bare.contains("?"), bare.lowercased().hasPrefix("done") {
             commitTurn(videoBase64: videoBase64, reply: raw)
             return AgentResponse(thought: bare, message: "Done!", status: .done, actions: [])
         }

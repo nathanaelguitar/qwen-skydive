@@ -491,12 +491,13 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// plan was made from. Motion elsewhere (a terminal scrolling, a video) does not count: only
     /// the control about to be clicked has to still be what the model saw.
     public func targetChanged(around point: [Double]) -> Bool {
-        guard point.count == 2 else { return false }
+        guard point.count == 2, point.allSatisfy({ $0.isFinite }) else { return false }
+        let px = min(1000, max(0, point[0])), py = min(1000, max(0, point[1]))
         let (before, now) = stateLock.withLock { (snapshotLuma, previousLuma) }
         guard let before, let now else { return false }
         guard before.count == now.count, now.count == lumaGridWidth * lumaGridHeight else { return true }
-        let cx = Int((point[0] / 1000.0 * Double(lumaGridWidth)).rounded())
-        let cy = Int((point[1] / 1000.0 * Double(lumaGridHeight)).rounded())
+        let cx = Int((px / 1000.0 * Double(lumaGridWidth)).rounded())
+        let cy = Int((py / 1000.0 * Double(lumaGridHeight)).rounded())
         let x0 = max(0, cx - 12), x1 = min(lumaGridWidth - 1, cx + 12)
         let y0 = max(0, cy - 7), y1 = min(lumaGridHeight - 1, cy + 7)
         guard x0 <= x1, y0 <= y1 else { return false }
