@@ -256,7 +256,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         isRunning = running
         // While the agent can click, the panel must not catch its clicks (it
         // is invisible to the model): let every mouse event through and stop
-        // with Esc twice, the shortcut, the menu bar, or by moving the mouse.
+        // with Esc twice, the shortcut, or the menu bar.
         let passThrough = running && live
         panel.ignoresMouseEvents = passThrough
         view.stopButton.isHidden = !running || passThrough

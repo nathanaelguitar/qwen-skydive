@@ -263,7 +263,7 @@ public final class ActionExecutor: @unchecked Sendable {
         event.post(tap: .cghidEventTap)
     }
 
-    /// A key name, optionally with modifiers: "return", "cmd+space", "cmd+shift+4", "ctrl+tab".
+    /// A key name, optionally with modifiers: "return", "cmd+space", "cmd+shift+n", "ctrl+tab".
     static func keyCombo(for name: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
         let parts = name.lowercased().split(separator: "+", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }

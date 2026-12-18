@@ -78,9 +78,9 @@ rebuilds; otherwise it signs ad hoc and you will be asked again after each rebui
   steer by voice.
 - **Stop** with the shortcut, the menu bar item, or **Esc twice** (the stop button is
   hidden during live runs for the same reason).
-- **Mouse takeover**: move the mouse during a live run and it drops its current step and
-  pauses; it resumes about 1.5 s after you stop.
-- The model's one-sentence thought appears in a bubble under the panel as it works.
+- **Your input never interrupts it.** Moving the mouse or typing does not pause a live run; only
+  Stop or **Esc twice** does.
+- What the model says to you appears in a bubble under the panel as it works.
 - Before anything irreversible (sending, deleting, buying, posting) the model flags the step
   and you get a three-second countdown to cancel: move the mouse, press Esc twice, or hit stop.
 - It starts in **preview mode** (shows what it would do, touches nothing) until you turn on

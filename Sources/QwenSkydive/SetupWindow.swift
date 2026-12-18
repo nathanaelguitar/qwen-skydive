@@ -261,7 +261,7 @@ struct SetupView: View {
             Toggle("Let Qwen Skydive click and type for me", isOn: $model.live)
         } footer: {
             Text(model.live
-                 ? "It will act on your Mac. Move the mouse or press Esc twice at any time to take over."
+                 ? "It will act on your Mac. Press Esc twice at any time to stop."
                  : "Preview mode: it shows what it would do without touching anything.")
         }
         Section {
@@ -361,7 +361,7 @@ struct SetupView: View {
         }
         Section("Take back control") {
             row("Stop", "Press the stop button, your shortcut, or Esc twice.")
-            row("Mouse", "Move the mouse and it pauses; it resumes a moment after you let go.")
+            row("Mouse", "Your mouse and keyboard never interrupt it. Press Esc twice to stop.")
         }
     }
 
