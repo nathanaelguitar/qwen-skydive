@@ -643,6 +643,7 @@ final class AgentLoop {
         let changed = (config.live && !Settings.shared.live)
             || Settings.shared.endpointURL != config.endpoint
             || Settings.shared.endpointProblem != nil
+            || !Settings.shared.endpointConfirmed   // another copy's failed test revoked approval
         guard changed else { return false }
         stopReason = "The settings changed elsewhere, so I stopped. Start the task again."
         interrupt()

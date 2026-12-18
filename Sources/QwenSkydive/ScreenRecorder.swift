@@ -375,9 +375,16 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
         // a settled screen still has a clip to send.
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+        let image = CMSampleBufferGetImageBuffer(sampleBuffer)
+        guard let pixelBuffer = image,
               let target = downsampledBuffer(from: pixelBuffer)
         else {
+            if image != nil {
+                // A frame WITH pixels that could not be converted is a changed screen we
+                // cannot see, not an unchanged one: never keep showing the old pixels.
+                stateLock.withLock { screenUnavailable = true; interruptions += 1 }
+                return
+            }
             stateLock.lock(); let last = lastTargetBuffer; stateLock.unlock()
             if let last { ring.append(.init(buffer: last, at: Date())) }
             return
