@@ -412,13 +412,19 @@ final class AgentLoop {
                 }
                 if interrupted { break }
                 // Another app may take over while we wait: always wait for the NEWEST switch.
+                // A mismatch noticed without an activation notice (late or missing) counts
+                // from the moment it was noticed.
+                func switchAnchor() -> Date? {
+                    let a = max(frontChangedAt ?? .distantPast, dropped ?? .distantPast)
+                    return a == .distantPast ? nil : a
+                }
                 var waited = 0
-                while let changed = frontChangedAt, waited < 20,
+                while let changed = switchAnchor(), waited < 20,
                       (recorder.latestFrameDate ?? .distantPast) < changed {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                     waited += 1
                 }
-                if let changed = frontChangedAt, (recorder.latestFrameDate ?? .distantPast) < changed {
+                if let changed = switchAnchor(), (recorder.latestFrameDate ?? .distantPast) < changed {
                     // No new pixels since the switch. If ScreenCaptureKit is still sending
                     // "unchanged" notices, the screen really is static and what we hold is
                     // current; if it sent nothing at all, capture has stalled: do not trust it.

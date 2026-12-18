@@ -339,12 +339,21 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     // MARK: SCStream delegate / output
 
+    private static func frameStatus(of sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int else { return nil }
+        return SCFrameStatus(rawValue: raw)
+    }
+
     public nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
-        stateLock.lock(); let current = activeStream
-        if current === stream { streamSignalDate = Date() }   // any sample proves the stream is alive
-        stateLock.unlock()
+        stateLock.lock(); let current = activeStream; stateLock.unlock()
         guard current === stream else { return }
+        // Only an explicit "idle" status proves the screen is unchanged: blank,
+        // suspended or stopped samples say nothing about what is on screen.
+        if Self.frameStatus(of: sampleBuffer) == .idle {
+            stateLock.withLock { streamSignalDate = Date() }
+        }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
         // a settled screen still has a clip to send.
