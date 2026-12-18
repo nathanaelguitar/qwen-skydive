@@ -233,6 +233,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     /// Forgets text typed under the previous preview/live setting.
     func clearDraft() { view.field.stringValue = "" }
+    var draft: String { view.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Puts text back in the field (a submit that was held back keeps what was typed).
     func restoreDraft(_ text: String) { view.field.stringValue = text }
 

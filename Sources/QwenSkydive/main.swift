@@ -624,6 +624,7 @@ final class AgentLoop {
     private var plannedInterruptions = 0
     private var clipFailures = 0
     private var verifyingServer = false
+    private var verifyGeneration = 0
     /// Capture restarts after a long silence: bounded per session.
     private var restartingCapture = false
     private var capturePlanInvalid = false
@@ -1036,18 +1037,44 @@ final class AgentLoop {
             // content), then carry on with their goal; only a real problem opens Settings.
             if verifyingServer { panel?.restoreDraft(text); return }
             verifyingServer = true
+            let generation = verifyGeneration
+            let liveAtStart = Settings.shared.live
             present(status: "starting", points: [], telemetry: "", message: "Checking the model server…", seconds: 6)
             Task { @MainActor in
                 let problem = await Settings.shared.verifyServer()
                 verifyingServer = false
+                // Stopped (Esc twice, Stop) while checking: the goal is dropped, its text kept.
+                if generation != verifyGeneration {
+                    if panel?.draft.isEmpty ?? true { panel?.restoreDraft(text) }
+                    present(status: "need_input", points: [], telemetry: "", message: "Stopped.", seconds: 3)
+                    return
+                }
                 if let problem {
                     panel?.restoreDraft(text)
                     present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 8)
                     showSetup(firstRun: false, pane: .model)
                 } else if !running {
                     observedEndpoint = Settings.shared.endpointURL
-                    panel?.clearDraft()   // the task is going ahead: the field was holding it meanwhile
-                    submitChecked(text)
+                    let now = panel?.draft ?? text
+                    if now.isEmpty {
+                        return   // the user cleared the field while it was checking: the goal is withdrawn
+                    } else if now != text {
+                        // The user kept typing during the check: their newer text is not what was checked.
+                        present(status: "need_input", points: [], telemetry: "",
+                                message: "Server confirmed. Press Return to run your edited task.", seconds: 6)
+                    } else if Settings.shared.live != liveAtStart {
+                        observedLive = Settings.shared.live
+                        panel?.setLive(observedLive)
+                        panel?.restoreDraft(text)
+                        panel?.show()
+                        present(status: "need_input", points: [], telemetry: "",
+                                message: observedLive ? "Live mode was turned on elsewhere. Press Return again to let me act."
+                                                      : "Live mode was turned off elsewhere. Press Return again to run in preview.",
+                                seconds: 6)
+                    } else {
+                        panel?.clearDraft()   // the task is going ahead: the field was holding it meanwhile
+                        submitChecked(text)
+                    }
                 }
             }
             return
@@ -1164,6 +1191,8 @@ final class AgentLoop {
         if panelMode && !running {
             voice?.stop()
             panel?.setMic(false)
+            // Stop during "Checking the model server…" cancels the goal waiting on it.
+            if verifyingServer { verifyGeneration += 1 }
             return
         }
         guard running, !interrupted else { return }
