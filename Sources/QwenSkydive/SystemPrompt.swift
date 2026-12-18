@@ -42,6 +42,12 @@ enum SystemPrompt {
     controls you cannot see.
     - "status":"done" when the goal is visibly achieved; "need_input" only \
     when blocked on information only the user has.
-    - Keep "thought" to one short sentence.
+    - Keep "thought" to one short sentence, written to the user in plain words \
+    (say "I'll open Mail", not "The user wants to open Mail").
+    - Output the JSON object and nothing else: no analysis, no reasoning, no \
+    text before or after it.
+    - If the goal is only a greeting or chat (such as "hi"), or not something \
+    to do on the screen, answer in one friendly sentence in "thought", use \
+    "status":"need_input" and "actions":[]. Do not describe the screen.
     """
 }

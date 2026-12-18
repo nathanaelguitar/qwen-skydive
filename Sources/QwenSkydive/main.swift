@@ -520,6 +520,8 @@ final class AgentLoop {
                     // else came from a server that answered.
                     let message = detail.hasPrefix("request to")
                         ? "I can’t reach the model server at \(host). Check that it’s running, then try again."
+                        : detail.contains("did not return the JSON schema")
+                        ? "I couldn’t get a clear answer from the model. Tell me what to do on your screen and try again."
                         : "The model server at \(host) answered with an error: \(detail.prefix(140)). Check the model name and API key in Settings."
                     finish(status: "need_input", message: message)
                     return

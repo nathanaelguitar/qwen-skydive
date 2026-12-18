@@ -128,6 +128,9 @@ public final class BasaltClient: @unchecked Sendable {
                 "reasoning_effort": config.reasoning.rawValue,
                 "max_tokens": config.maxTokens,
                 "stream": false,
+                // Qwen's thinking mode writes its chain of thought into the reply, which
+                // is not the JSON this app needs: ask the server's template to skip it.
+                "chat_template_kwargs": ["enable_thinking": config.reasoning != .none],
             ]
             return try JSONSerialization.data(withJSONObject: body, options: [])
         }
@@ -159,7 +162,13 @@ public final class BasaltClient: @unchecked Sendable {
 
     /// Strips code fences and any prose around the JSON object.
     static func extractJSONObject(from raw: String) -> String? {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw
+        // A reasoning block the server left in the reply is not part of the answer.
+        while let open = text.range(of: "<think>"), let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex) {
+            text.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        if let close = text.range(of: "</think>") { text = String(text[close.upperBound...]) }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             text = text.replacingOccurrences(of: "```json", with: "")
                 .replacingOccurrences(of: "```", with: "")
@@ -218,8 +227,10 @@ public final class BasaltClient: @unchecked Sendable {
               let jsonData = json.data(using: .utf8),
               var parsed = try? JSONDecoder().decode(AgentResponse.self, from: jsonData)
         else {
-            // Remember the malformed turn so the model can correct itself.
-            commitTurn(videoBase64: videoBase64, reply: raw)
+            // Remember that the turn failed, but not the rambling itself: keeping it would
+            // teach the model to keep rambling.
+            commitTurn(videoBase64: videoBase64,
+                       reply: "{\"thought\": \"(my last reply was not valid JSON)\", \"status\": \"acting\", \"actions\": []}")
             throw ClientError("model did not return the JSON schema: \(raw.prefix(200))")
         }
         parsed.actions.removeAll { action in
