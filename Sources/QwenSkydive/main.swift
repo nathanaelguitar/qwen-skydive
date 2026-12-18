@@ -205,8 +205,14 @@ final class AgentLoop {
             let voice = VoiceInputManager { [weak self] phrase in
                 Task { @MainActor in self?.heard(phrase) }
             }
+            voice.onFailure = { [weak self] in self?.panel?.setMic(false) }
             self.voice = voice
         }
+    }
+
+    /// The Esc-twice stop must be armed now, not just once at launch.
+    private var killSwitchHealthy: Bool {
+        killSwitchOn && monitor.isActive && CGPreflightListenEventAccess()
     }
 
     func run() async {
@@ -282,7 +288,7 @@ final class AgentLoop {
             }
             // Permissions can change during the wait above; live control needs
             // both Accessibility and the working Esc-twice stop.
-            if config.live && (!AXIsProcessTrusted() || !killSwitchOn) {
+            if config.live && (!AXIsProcessTrusted() || !killSwitchHealthy) {
                 conclude(status: 1, hudStatus: "need_input",
                          message: "I can’t act until Accessibility and Input Monitoring are allowed.")
                 return
@@ -447,7 +453,13 @@ final class AgentLoop {
                     seconds: 1.3)
             for _ in 0..<4 {
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                if interrupted || !running || Date() < pausedUntil || Task.isCancelled { return false }
+                // The user took over during the countdown: that is a "no", and
+                // retrying the same step would ignore it. End the task.
+                if running && !interrupted && Date() < pausedUntil {
+                    interrupt()
+                    return false
+                }
+                if interrupted || !running || Task.isCancelled { return false }
             }
         }
         present(status: "acting", points: [], telemetry: "", message: reason)
@@ -566,7 +578,7 @@ final class AgentLoop {
             showSetup(firstRun: false)
             return
         }
-        if Settings.shared.live && !killSwitchOn {
+        if Settings.shared.live && !killSwitchHealthy {
             present(status: "need_input", points: [], telemetry: "",
                     message: "Allow Input Monitoring first so Esc twice can always stop me.", seconds: 6)
             Permission.inputMonitoring.request()

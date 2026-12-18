@@ -45,7 +45,11 @@ else
   echo "no signing identity found; using an ad-hoc signature (permissions reset on rebuild)"
   codesign --force --deep --sign - --identifier ai.canopy.qwen-skydive "$APP"
 fi
-codesign --verify --deep --strict "$APP" && echo "built: $APP"
+if ! codesign --verify --deep --strict "$APP"; then
+  echo "error: signature verification failed; not installing." >&2
+  exit 1
+fi
+echo "built: $APP"
 
 if [ "${1:-}" = "--install" ]; then
   mkdir -p "$HOME/Applications"

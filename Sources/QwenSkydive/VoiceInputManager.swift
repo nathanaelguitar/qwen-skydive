@@ -167,7 +167,13 @@ public final class VoiceInputManager {
         audioEngine.inputNode.removeTap(onBus: 0)
     }
 
+    /// Called when listening could not start or had to stop, so the UI can
+    /// show the mic as off.
+    public var onFailure: (@MainActor () -> Void)?
+
     private func report(_ message: String) {
         FileHandle.standardError.write(Data((message + "\n").utf8))
+        wantsListening = false
+        onFailure?()
     }
 }
