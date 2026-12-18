@@ -1,5 +1,6 @@
 import AppKit
 import Speech
+import Carbon.HIToolbox
 import Foundation
 
 // MARK: - CLI
@@ -238,7 +239,10 @@ final class AgentLoop {
 
     /// The Esc-twice stop must be armed now, not just once at launch.
     private var killSwitchHealthy: Bool {
+        // Secure Event Input (a password field somewhere) hides keystrokes from the
+        // tap, so Esc-twice would not work: treat it as the kill switch being lost.
         killSwitchOn && monitor.isActive && monitor.isTapEnabled && CGPreflightListenEventAccess()
+            && !IsSecureEventInputEnabled()
     }
 
     func run() async {
@@ -320,7 +324,7 @@ final class AgentLoop {
             client = BasaltClient(config: config)
             executor = ActionExecutor(config: config)
             installConfirmHandler()
-            if config.live != submittedLive {
+            if config.live != submittedLive || config.endpoint != submittedEndpoint {
                 conclude(status: 1, hudStatus: "need_input",
                          message: "Settings changed while I was starting. Try again.")
                 return
@@ -375,7 +379,7 @@ final class AgentLoop {
             // was lost mid-run (Input Monitoring revoked, tap disabled).
             if killSwitchLost() { break }
             // A held button (drag, open menu) means the user is still in control.
-            if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking) {
+            if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
             }
             if Date() < pausedUntil {
@@ -520,6 +524,11 @@ final class AgentLoop {
     private var pendingSteering: [String] = []
     /// Preview or live as it was when the goal was submitted; never upgraded later.
     private var submittedLive = false
+    private var submittedEndpoint: URL?
+    /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
+    private var modifiersHeld: Bool {
+        !NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
     private var recorderStop: Task<Void, Never>?
 
     /// Wires the "about to do something irreversible" countdown into the executor.
@@ -777,6 +786,7 @@ final class AgentLoop {
         }
         currentGoal = text
         submittedLive = Settings.shared.live
+        submittedEndpoint = Settings.shared.endpointURL
         DragHelper.shared.hide()   // the permission card must never sit under a running task
         stopReason = nil   // a reason left by an earlier session must not leak into this one
         sessionReady = false
@@ -808,7 +818,7 @@ final class AgentLoop {
     private func installTakeoverMonitor() {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
                                            .scrollWheel, .leftMouseDown, .rightMouseDown,
-                                           .otherMouseDown, .otherMouseDragged, .keyDown]
+                                           .otherMouseDown, .otherMouseDragged, .keyDown, .flagsChanged]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
             // Input the agent posted carries a marker; only real input counts.
             if SyntheticEvent.isOurs(event.cgEvent) { return }
