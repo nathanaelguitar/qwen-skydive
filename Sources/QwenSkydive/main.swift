@@ -926,6 +926,17 @@ final class AgentLoop {
     private func submitChecked(_ text: String) {
         if running { injectSteering(text); return }
         guard panelMode else { return }
+        // The panel shows the mode last announced in this copy. If the shared setting moved
+        // since (another running copy), the user has not seen what they are about to run.
+        if Settings.shared.live != observedLive {
+            observedLive = Settings.shared.live
+            panel?.setLive(observedLive)
+            present(status: "need_input", points: [], telemetry: "",
+                    message: observedLive ? "Live mode was turned on elsewhere. Press Return again to let me act."
+                                          : "Live mode was turned off elsewhere. Press Return again to run in preview.",
+                    seconds: 6)
+            return
+        }
         if let problem = Settings.shared.endpointProblem {
             present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 6)
             showSetup(firstRun: false)
