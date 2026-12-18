@@ -394,7 +394,7 @@ final class AgentLoop {
             // Read before capturing: a takeover while the clip is being
             // encoded must invalidate that clip.
             let epoch = planEpoch
-            plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date()
             guard recorder.consumeTrigger() else {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
@@ -418,7 +418,7 @@ final class AgentLoop {
                     frontHandledAt = changed
                 }
                 if interrupted { break }
-                plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date()
             }
             if !recorder.isCaptureAlive {
                 stopReason = "Screen capture stopped, so I stopped. Check Screen Recording, then try again."
@@ -571,6 +571,7 @@ final class AgentLoop {
     private var submittedEndpoint: URL?
     private var observedEndpoint: URL? = Settings.shared.endpointURL
     private var plannedFront: pid_t?
+    private var plannedAt = Date.distantPast
     /// When a batch was dropped because another app came to the front: planning must
     /// wait for frames of the new screen before it trusts the new front app.
     private var frontDroppedAt: Date?
@@ -596,6 +597,12 @@ final class AgentLoop {
         }
         // Live actions need a known target: an unidentifiable front app is a stale plan.
         if config.live && (plannedFront == nil || NSWorkspace.shared.frontmostApplication == nil) { return true }
+        // An app that took focus and gave it back (a transient window) also ends the plan.
+        if config.live, (frontChangedAt ?? .distantPast) > plannedAt {
+            client.injectUserText("(Another app came to the front, so your remaining actions were not run. Plan again from the new screen.)")
+            frontDroppedAt = Date()
+            return true
+        }
         if config.live, let planned = plannedFront,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != planned {
             // The model's history already lists these actions as sent: say they were not run.

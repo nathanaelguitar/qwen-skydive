@@ -297,8 +297,8 @@ struct SetupView: View {
             TextField("Model", text: $model.model)
             SecureField("API key (optional)", text: $model.apiKey)
                 // Until the address is valid a key has nowhere to be saved.
-                .disabled(!model.endpoint.isEmpty && Settings.shared.endpointProblem != nil
-                          && (Settings.shared.incompleteAddress || Settings.shared.addressHasCredentials))
+                .disabled(Settings.shared.endpointURL == nil || Settings.shared.incompleteAddress
+                          || Settings.shared.addressHasCredentials)
         } footer: {
             if model.keychainFailed {
                 Label("The Keychain refused to save or remove the key. Allow access in Keychain Access, or the old key may come back after a restart.",
