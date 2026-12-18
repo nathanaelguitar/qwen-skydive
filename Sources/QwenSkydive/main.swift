@@ -563,7 +563,11 @@ final class AgentLoop {
             return true
         }
         if let planned = plannedFront,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier != planned { return true }
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != planned {
+            // The model's history already lists these actions as sent: say they were not run.
+            client.injectUserText("(Another app came to the front, so your remaining actions were not run. Plan again from the new screen.)")
+            return true
+        }
         return false
     }
 

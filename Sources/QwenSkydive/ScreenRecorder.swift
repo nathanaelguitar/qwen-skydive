@@ -320,8 +320,19 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     public nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         FileHandle.standardError.write(Data("skydive: capture stream stopped: \(error.localizedDescription)\n".utf8))
         // Only the stream in use counts; its frames are stale from here on.
-        let wasActive = stateLock.withLock { activeStream === stream }
-        if wasActive { captureQueue.async { [self] in resetCaptureState() } }
+        // Mark it dead right now (the live-action guard reads this); the frames
+        // are cleared afterwards on the capture queue.
+        let wasActive = stateLock.withLock { () -> Bool in
+            guard activeStream === stream else { return false }
+            activeStream = nil
+            return true
+        }
+        // Only if no newer stream has started since: it must keep its own state.
+        if wasActive {
+            captureQueue.async { [self] in
+                if stateLock.withLock({ activeStream == nil }) { resetCaptureState() }
+            }
+        }
     }
 
     // MARK: Frame pipeline (capture queue only)

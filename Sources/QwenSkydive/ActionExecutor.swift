@@ -97,6 +97,9 @@ public final class ActionExecutor: @unchecked Sendable {
                 let reason = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard await confirmHandler(reason.isEmpty ? "Do an irreversible step" : reason),
                       !isCancelled, !Task.isCancelled else { return }
+                // Three seconds passed: the whole guard applies again before the step fires.
+                if let mayContinue, !(await mayContinue()) { return }
+                if isCancelled || Task.isCancelled { return }
             }
             await run(action)
         }
