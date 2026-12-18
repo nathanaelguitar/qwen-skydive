@@ -46,6 +46,21 @@ never touches the mouse or keyboard. Read the plan in the HUD, then re-run with 
 swift run qwen-skydive --live --goal "Open the settings window and turn on dark mode"
 ```
 
+## Panel mode (Skydive-style)
+
+Run with no `--goal` and it becomes a menu bar app with a small panel at the top of the screen:
+
+```sh
+swift run qwen-skydive          # dry run
+swift run qwen-skydive --live   # actually act
+```
+
+- **Talk or type**: type a task and press Return, or tap the mic and speak it. Typing or speaking while it works steers the run.
+- **Ctrl+Space** shows or hides the panel, and stops a running task.
+- **Stop button**, **Esc twice**, or the menu bar item's Stop all stop it.
+- **Mouse takeover** (live runs): move the mouse and the agent drops its current step and pauses; it resumes about 1.5 s after you stop.
+- The model's one-sentence thought appears in a bubble under the panel as it works.
+
 ## Safety controls
 
 | Control | What it does |

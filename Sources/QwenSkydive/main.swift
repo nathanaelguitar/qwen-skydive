@@ -96,11 +96,6 @@ func parseCLI() -> CLIOptions {
         }
     }
 
-    guard !goal.isEmpty else {
-        FileHandle.standardError.write(Data("skydive: --goal is required\n".utf8))
-        printUsage()
-        exit(2)
-    }
     guard (3.0...4.0).contains(fps) else {
         FileHandle.standardError.write(Data("skydive: --fps must be 3...4 (got \(fps))\n".utf8))
         exit(2)
@@ -113,9 +108,12 @@ func printUsage() {
     print("""
     qwen-skydive — native macOS GUI agent driven by Qwen4-35B-A3B on Basalt.
 
-    usage: qwen-skydive --goal "<task>" [options]
+    usage: qwen-skydive [--goal "<task>"] [options]
 
-      --goal <text>        the task to pursue (required)
+    With no --goal it starts as a Skydive-style app: a panel at the top of the
+    screen (Ctrl+Space, or the menu bar icon) where you type or talk a task.
+
+      --goal <text>        run one task and exit (omit for the panel)
       --endpoint <url>     Basalt chat-completions URL
                            (env BASALT_ENDPOINT, default http://100.80.87.25:8081/v1/chat/completions)
       --model <name>       served model name (default \(Config.defaultModel))
@@ -129,6 +127,22 @@ func printUsage() {
     Kill switch: press Esc twice within 0.4 s anywhere to cancel in-flight
     work and stop the run.
     """)
+}
+
+/// Target for the menu bar item's actions (AppKit needs an NSObject).
+@MainActor
+final class MenuActions: NSObject {
+    var show: () -> Void = {}
+    var stop: () -> Void = {}
+    var quit: () -> Void = {}
+    @objc func doShow() { show() }
+    @objc func doStop() { stop() }
+    @objc func doQuit() { quit() }
+    func item(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
 }
 
 // MARK: - Agent loop
@@ -149,6 +163,14 @@ final class AgentLoop {
     private var latencyTelemetry: String?
     private var running = false
     private var interrupted = false
+    private let panelMode: Bool
+    private var currentGoal: String
+    private var panel: ControlPanel?
+    private var statusItem: NSStatusItem?
+    private var killSwitchOn = false
+    private var pausedUntil = Date.distantPast
+    private var sessionTask: Task<Void, Never>?
+    private var eventMonitors: [Any] = []
 
     init(options: CLIOptions) throws {
         config = Config(
@@ -160,26 +182,29 @@ final class AgentLoop {
             reasoning: options.reasoning,
             live: options.live
         )
+        panelMode = options.goal.isEmpty
+        currentGoal = options.goal
         client = BasaltClient(config: config)
         recorder = try ScreenRecorder(config: config)
         executor = ActionExecutor(config: config)
         hud = OverlayHUD()
         monitor = InterruptMonitor()
         monitor.setInterruptHandler { [weak self] in self?.interrupt() }
-        if options.voice {
+        if options.voice || options.goal.isEmpty {
             let voice = VoiceInputManager { [weak self] phrase in
-                Task { @MainActor in self?.injectSteering(phrase) }
+                Task { @MainActor in self?.heard(phrase) }
             }
             self.voice = voice
         }
     }
 
     func run() async {
-        running = true
-        client.seed(goal: config.goal)
-
         let mode = config.live ? "LIVE" : "DRY-RUN (pass --live to act)"
-        print("skydive: goal \"\(config.goal)\" — \(mode)")
+        if panelMode {
+            print("skydive: panel mode — \(mode)")
+        } else {
+            print("skydive: goal \"\(config.goal)\" — \(mode)")
+        }
         print("skydive: endpoint \(config.endpoint.absoluteString) model \(config.model)")
 
         let killSwitchInstalled = monitor.start()
@@ -202,20 +227,41 @@ final class AgentLoop {
             terminate(status: 2)
             return
         }
-        hud.present(status: "starting",
-                    points: [],
-                    telemetry: killSwitchInstalled ? "kill switch armed (Esc ×2)" : "kill switch OFF")
-        voice?.start()
+        killSwitchOn = killSwitchInstalled
+        if config.live { installTakeoverMonitor() }
+        if panelMode {
+            setUpPanelMode()
+            return
+        }
+        await runSession()
+    }
+
+    /// One goal's worth of work: capture, ask, act, until the model says
+    /// done or needs input, or the user stops it.
+    private func runSession() async {
+        running = true
+        interrupted = false
+        executor.rearm()
+        lastStatus = "acting"
+        client.seed(goal: currentGoal)
+        present(status: "starting",
+                points: [],
+                telemetry: killSwitchOn ? "kill switch armed (Esc ×2)" : "kill switch OFF")
+        if !panelMode { voice?.start() }
 
         do {
             try await recorder.start()
         } catch {
             print("skydive: \(error)")
-            terminate(status: 1)
+            conclude(status: 1, message: "I need Screen Recording permission (System Settings → Privacy & Security).")
             return
         }
 
         while running && !interrupted {
+            if Date() < pausedUntil {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                continue
+            }
             guard recorder.consumeTrigger() else {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
@@ -240,8 +286,8 @@ final class AgentLoop {
                         // Kept so the per-step redraw does not immediately
                         // overwrite the latency line with the thought.
                         self.latencyTelemetry = String(format: "%.1fs • %@", seconds, tokenText)
-                        self.hud.present(status: self.lastStatus, points: [],
-                                         telemetry: self.latencyTelemetry ?? "")
+                        self.present(status: self.lastStatus, points: [],
+                                     telemetry: self.latencyTelemetry ?? "")
                     }
                 }
             }
@@ -264,22 +310,25 @@ final class AgentLoop {
             if interrupted { continue }
 
             lastStatus = response.status.rawValue
-            hud.present(status: response.status.rawValue,
-                        points: response.actions.compactMap { $0.point2D },
-                        telemetry: latencyTelemetry ?? "",
-                        message: response.thought)
+            present(status: response.status.rawValue,
+                    points: response.actions.compactMap { $0.point2D },
+                    telemetry: latencyTelemetry ?? "",
+                    message: response.thought)
             print("[\(response.status.rawValue)] \(response.thought)")
 
             switch response.status {
             case .done:
                 print("skydive: goal reported done.")
-                finish()
+                finish(status: "done", message: response.thought)
                 return
             case .needInput:
                 print("skydive: blocked on user input — stopping. Re-run with more context in --goal.")
-                finish()
+                finish(status: "need_input", message: response.thought)
                 return
             case .acting:
+                // The user grabbed the mouse while this answer was in flight:
+                // drop it and re-plan from fresh video once they let go.
+                if Date() < pausedUntil { continue }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
                 let actions = Task { await executor.execute(response.actions) }
@@ -289,10 +338,106 @@ final class AgentLoop {
             }
         }
 
-        finish()
+        finish(status: "done", message: "Stopped.")
     }
 
     private var lastStatus = "acting"
+
+    // MARK: Panel mode (Skydive-style app)
+
+    /// Ctrl+Space, the same shortcut Skydive uses.
+    nonisolated static func isHotkey(_ event: NSEvent) -> Bool {
+        event.keyCode == 49
+            && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .control
+    }
+
+    private func setUpPanelMode() {
+        let panel = ControlPanel(live: config.live)
+        panel.onSubmit = { [weak self] text in self?.submit(text) }
+        panel.onStop = { [weak self] in self?.interrupt() }
+        panel.onMic = { [weak self] on in
+            if on { self?.voice?.start() } else { self?.voice?.stop() }
+        }
+        self.panel = panel
+        hud.usePanel(bottomY: panel.pillBottomY)
+
+        // Menu bar item: show the panel, stop the agent, quit.
+        let actions = MenuActions()
+        actions.show = { [weak self] in self?.panel?.show() }
+        actions.stop = { [weak self] in self?.interrupt() }
+        actions.quit = { [weak self] in self?.interrupt(); exit(0) }
+        menuActions = actions
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Skydive")
+        let menu = NSMenu()
+        menu.addItem(actions.item("Show Skydive  (⌃Space)", #selector(MenuActions.doShow)))
+        menu.addItem(actions.item("Stop", #selector(MenuActions.doStop)))
+        menu.addItem(.separator())
+        menu.addItem(actions.item("Quit", #selector(MenuActions.doQuit)))
+        item.menu = menu
+        statusItem = item
+
+        // Ctrl+Space shows/hides the panel, or stops a running session.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard Self.isHotkey(event) else { return }
+            Task { @MainActor in self?.hotkey() }
+        }) { eventMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard Self.isHotkey(event) else { return event }
+            Task { @MainActor in self?.hotkey() }
+            return nil
+        }) { eventMonitors.append(local) }
+
+        panel.show()
+        print("skydive: panel ready — type or talk a task. Ctrl+Space shows/hides it, Esc twice stops.")
+    }
+
+    private var menuActions: MenuActions?
+
+    private func hotkey() {
+        if running { interrupt() } else { panel?.toggle() }
+    }
+
+    /// Typed or spoken text from the panel: starts a session when idle,
+    /// steers the running one otherwise.
+    private func submit(_ text: String) {
+        if running { injectSteering(text); return }
+        guard panelMode else { return }
+        currentGoal = text
+        running = true
+        panel?.setRunning(true)
+        sessionTask = Task { await runSession() }
+    }
+
+    private func heard(_ phrase: String) {
+        if panelMode { submit(phrase) } else { injectSteering(phrase) }
+    }
+
+    /// Moving the physical mouse takes control back from a live agent: the
+    /// current batch is dropped and the agent resumes after 1.5 s of calm.
+    private func installTakeoverMonitor() {
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
+                                           .scrollWheel, .leftMouseDown, .rightMouseDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            Task { @MainActor in self?.userTookOver() }
+        }) { eventMonitors.append(monitor) }
+    }
+
+    private func userTookOver() {
+        guard running, !interrupted else { return }
+        // Events we just posted ourselves are not the user.
+        if executor.postedRecently(within: 0.35) { return }
+        let alreadyPaused = Date() < pausedUntil
+        pausedUntil = Date().addingTimeInterval(1.5)
+        guard !alreadyPaused else { return }
+        currentActions?.cancel()
+        currentActions = nil
+        executor.flushAndCancel()
+        executor.rearm()
+        print("skydive: you moved the mouse — paused; resuming when you stop.")
+        present(status: "paused", points: [], telemetry: "",
+                message: "You have control. I'll continue when you stop.")
+    }
 
     /// Kill switch: cancels the in-flight request and flushes queued actions.
     func interrupt() {
@@ -323,8 +468,34 @@ final class AgentLoop {
         client.injectUserText(phrase)
     }
 
-    private func finish() {
-        terminate(status: 0)
+    private func finish(status: String, message: String) {
+        conclude(status: 0, hudStatus: status, message: message)
+    }
+
+    /// CLI runs exit; panel sessions go back to idle and keep the app alive.
+    private func conclude(status: Int32, hudStatus: String = "done", message: String = "") {
+        guard panelMode else {
+            terminate(status: status)
+            return
+        }
+        running = false
+        interrupted = false
+        currentRequest = nil
+        currentActions = nil
+        sessionTask = nil
+        Task { await recorder.stop() }
+        hud.clear()
+        present(status: hudStatus, points: [], telemetry: "", message: message, seconds: 6)
+        panel?.setRunning(false)
+        panel?.setStatus(hudStatus)
+    }
+
+    /// Keeps the panel's dot and placeholder in step with what the HUD shows.
+    private func present(status: String, points: [[Double]], telemetry: String,
+                         message: String = "", seconds: Double = 4.0) {
+        hud.present(status: status, points: points, telemetry: telemetry,
+                    message: message, seconds: seconds)
+        panel?.setStatus(status)
     }
 
     private func terminate(status: Int32) {

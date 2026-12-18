@@ -21,6 +21,21 @@ public final class ActionExecutor: @unchecked Sendable {
         self.config = config
     }
 
+    // MARK: Takeover support
+
+    private var lastPostedAt = Date.distantPast
+
+    private func markPosted() {
+        lock.lock(); lastPostedAt = Date(); lock.unlock()
+    }
+
+    /// True if this executor fired an event in the last `seconds`, so a mouse
+    /// move seen then is ours and not the user taking over.
+    public func postedRecently(within seconds: TimeInterval) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date().timeIntervalSince(lastPostedAt) < seconds
+    }
+
     // MARK: Kill-switch support
 
     /// Cancels queued work; safe to call from any thread (the interrupt tap).
@@ -127,7 +142,7 @@ public final class ActionExecutor: @unchecked Sendable {
             return
         }
         let source = CGEventSource(stateID: .combinedSessionState)
-        CGWarpMouseCursorPosition(point)
+        CGWarpMouseCursorPosition(point); markPosted()
         for clickIndex in 0..<count {
             // A kill switch during a double click must not send the second
             // click.
@@ -141,9 +156,9 @@ public final class ActionExecutor: @unchecked Sendable {
             let clickState = Int64(clickIndex + 1)
             down.setIntegerValueField(.mouseEventClickState, value: clickState)
             up.setIntegerValueField(.mouseEventClickState, value: clickState)
-            down.post(tap: .cghidEventTap)
+            down.post(tap: .cghidEventTap); markPosted()
             try? await Task.sleep(nanoseconds: 20_000_000)
-            up.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap); markPosted()
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
     }
@@ -165,8 +180,8 @@ public final class ActionExecutor: @unchecked Sendable {
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
             }
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
+            down.post(tap: .cghidEventTap); markPosted()
+            up.post(tap: .cghidEventTap); markPosted()
             offset = end
         }
     }
@@ -179,8 +194,8 @@ public final class ActionExecutor: @unchecked Sendable {
         let source = CGEventSource(stateID: .combinedSessionState)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: false) else { return }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        down.post(tap: .cghidEventTap); markPosted()
+        up.post(tap: .cghidEventTap); markPosted()
     }
 
     private func scroll(amount: Double) {
@@ -195,7 +210,7 @@ public final class ActionExecutor: @unchecked Sendable {
         let lines = Int32(min(max(-amount, -1_000), 1_000))
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line,
                                   wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else { return }
-        event.post(tap: .cghidEventTap)
+        event.post(tap: .cghidEventTap); markPosted()
     }
 
     /// Maps the prompt's key names to virtual keycodes.

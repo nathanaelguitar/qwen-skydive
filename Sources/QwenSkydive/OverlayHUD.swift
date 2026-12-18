@@ -10,6 +10,13 @@ public final class OverlayHUD {
     private let canvas: HUDCanvas
     private var hideWorkItem: DispatchWorkItem?
 
+    /// In panel mode the control panel is the status UI, so the HUD draws no
+    /// pill and anchors the speech bubble under the panel's bottom edge.
+    public func usePanel(bottomY: CGFloat) {
+        canvas.panelMode = true
+        canvas.bubbleAnchorY = bottomY - window.frame.minY
+    }
+
     public init() {
         // AppKit orders `screens` with the primary display first, which is the
         // same display CGMainDisplayID names and the executor clicks on.
@@ -72,6 +79,8 @@ final class HUDCanvas: NSView {
     private var points: [[Double]] = []
     private var telemetry = ""
     private var message = ""
+    var panelMode = false
+    var bubbleAnchorY: CGFloat = 0
 
     func update(status: String, points: [[Double]], telemetry: String, message: String = "") {
         self.status = status
@@ -148,6 +157,7 @@ final class HUDCanvas: NSView {
         let width = max(titleSize.width + 62, detailSize.width + 40, 220)
         let height: CGFloat = telemetry.isEmpty ? 40 : 54
         let pill = NSRect(x: bounds.midX - width / 2, y: bounds.height - height - 22, width: width, height: height)
+        if !panelMode {
         let pillPath = NSBezierPath(roundedRect: pill, xRadius: height / 2.6, yRadius: height / 2.6)
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: -4), blur: 18,
@@ -171,6 +181,8 @@ final class HUDCanvas: NSView {
                                              withAttributes: detailAttrs)
         }
 
+        }
+
         // Speech bubble under the pill: the model's one-sentence thought.
         if !message.isEmpty {
             let para = NSMutableParagraphStyle()
@@ -185,7 +197,7 @@ final class HUDCanvas: NSView {
                 with: NSSize(width: maxText, height: 400),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
             let bw = ceil(box.width) + 44, bh = ceil(box.height) + 32
-            let bubble = NSRect(x: bounds.midX - bw / 2, y: pill.minY - 14 - bh, width: bw, height: bh)
+            let bubble = NSRect(x: bounds.midX - bw / 2, y: (panelMode ? bubbleAnchorY : pill.minY) - 14 - bh, width: bw, height: bh)
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -5), blur: 22,
                               color: NSColor.black.withAlphaComponent(0.28).cgColor)
