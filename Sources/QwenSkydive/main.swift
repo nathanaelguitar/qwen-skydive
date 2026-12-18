@@ -266,8 +266,8 @@ final class AgentLoop {
             lastStatus = response.status.rawValue
             hud.present(status: response.status.rawValue,
                         points: response.actions.compactMap { $0.point2D },
-                        telemetry: [latencyTelemetry, response.thought]
-                            .compactMap { $0 }.joined(separator: " • "))
+                        telemetry: latencyTelemetry ?? "",
+                        message: response.thought)
             print("[\(response.status.rawValue)] \(response.thought)")
 
             switch response.status {

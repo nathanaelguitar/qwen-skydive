@@ -37,8 +37,9 @@ public final class OverlayHUD {
     public func present(status: String,
                         points: [[Double]],
                         telemetry: String,
+                        message: String = "",
                         seconds: Double = 4.0) {
-        canvas.update(status: status, points: points, telemetry: telemetry)
+        canvas.update(status: status, points: points, telemetry: telemetry, message: message)
         canvas.needsDisplay = true
         hideWorkItem?.cancel()
         canvas.alphaValue = 1
@@ -70,14 +71,17 @@ final class HUDCanvas: NSView {
     private var status = ""
     private var points: [[Double]] = []
     private var telemetry = ""
+    private var message = ""
 
-    func update(status: String, points: [[Double]], telemetry: String) {
+    func update(status: String, points: [[Double]], telemetry: String, message: String = "") {
         self.status = status
         self.points = points
         self.telemetry = telemetry
+        self.message = message
     }
 
     func clear() {
+        message = ""
         status = ""
         points = []
         telemetry = ""
@@ -96,7 +100,7 @@ final class HUDCanvas: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !status.isEmpty || !points.isEmpty || !telemetry.isEmpty,
+        guard !status.isEmpty || !points.isEmpty || !telemetry.isEmpty || !message.isEmpty,
               let context = NSGraphicsContext.current?.cgContext else { return }
         let accent = stateColor()
 
@@ -165,6 +169,31 @@ final class HUDCanvas: NSView {
         if !telemetry.isEmpty {
             NSString(string: telemetry).draw(at: NSPoint(x: pill.minX + 18, y: pill.minY + 8),
                                              withAttributes: detailAttrs)
+        }
+
+        // Speech bubble under the pill: the model's one-sentence thought.
+        if !message.isEmpty {
+            let para = NSMutableParagraphStyle()
+            para.alignment = .center
+            para.lineBreakMode = .byWordWrapping
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 20, weight: .regular),
+                .foregroundColor: NSColor(white: 0.08, alpha: 1),
+                .paragraphStyle: para]
+            let maxText: CGFloat = 440
+            let box = NSString(string: message).boundingRect(
+                with: NSSize(width: maxText, height: 400),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
+            let bw = ceil(box.width) + 44, bh = ceil(box.height) + 32
+            let bubble = NSRect(x: bounds.midX - bw / 2, y: pill.minY - 14 - bh, width: bw, height: bh)
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: -5), blur: 22,
+                              color: NSColor.black.withAlphaComponent(0.28).cgColor)
+            NSColor.white.withAlphaComponent(0.97).setFill()
+            NSBezierPath(roundedRect: bubble, xRadius: 26, yRadius: 26).fill()
+            context.restoreGState()
+            NSString(string: message).draw(
+                in: bubble.insetBy(dx: 22, dy: 16), withAttributes: attrs)
         }
     }
 }
