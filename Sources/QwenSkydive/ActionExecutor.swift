@@ -101,7 +101,7 @@ public final class ActionExecutor: @unchecked Sendable {
             // mail app sends, so it always asks, whatever the model said.
             var confirmReason = action.confirm
             if confirmReason == nil, config.live, action.kind == .keyPress,
-               let key = action.key?.lowercased(), key == "return" || key == "enter" || key.hasSuffix("+return"),
+               let key = action.key, Self.keyCombo(for: key)?.code == 36,
                let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
                ActionLog.messagingBundleIDs.contains(bundle) {
                 confirmReason = "Send this message"

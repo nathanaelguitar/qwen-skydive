@@ -1310,6 +1310,8 @@ final class AgentLoop {
 
     /// CLI runs exit; panel sessions go back to idle and keep the app alive.
     private func conclude(status: Int32, hudStatus: String = "done", message: String = "") {
+        userPaused = false
+        pauseMenuItem?.title = "Pause"
         ActionLog.note("END status=\(hudStatus) \"\(message)\"")
         guard panelMode else {
             // Say why a safety stop ended the run before the process exits.

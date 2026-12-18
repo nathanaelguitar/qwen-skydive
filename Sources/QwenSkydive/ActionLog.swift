@@ -20,7 +20,11 @@ enum ActionLog {
         var detail = ""
         switch action.kind {
         case .click, .doubleClick, .rightClick:
-            if let p = action.point2D, p.count == 2 { detail = "at \(Int(p[0].isFinite ? p[0] : 0)),\(Int(p[1].isFinite ? p[1] : 0))" }
+            if let p = action.point2D, p.count == 2 {
+                // Clamped first: Int(_:) traps on a huge model-provided number.
+                func clean(_ v: Double) -> Int { v.isFinite ? Int(min(max(v, -100_000), 100_000)) : 0 }
+                detail = "at \(clean(p[0])),\(clean(p[1]))"
+            }
         case .type:
             let text = action.text ?? ""
             detail = secure ? "<\(text.count) characters, hidden: secure field>"
