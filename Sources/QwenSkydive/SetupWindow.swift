@@ -10,6 +10,7 @@ final class SetupModel {
     var endpoint: String {
         didSet {
             Settings.shared.endpoint = endpoint
+            Settings.shared.endpointConfirmed = true
             connection = .unknown
             testGeneration += 1
             // The key belongs to the address: show the one saved for this server.
@@ -72,6 +73,7 @@ final class SetupModel {
             return
         }
         connection = .testing
+        Settings.shared.endpointConfirmed = true
         let generation = testGeneration
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         comps?.path = "/v1/models"
@@ -373,6 +375,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         } else { return }
         // Only quit once the replacement really started.
         guard (try? task.run()) != nil else { return }
+        Settings.shared.persistAPIKey()
         exit(0)
     }
 }

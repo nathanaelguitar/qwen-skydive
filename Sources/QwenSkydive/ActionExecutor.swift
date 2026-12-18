@@ -172,9 +172,9 @@ public final class ActionExecutor: @unchecked Sendable {
             let clickState = Int64(clickIndex + 1)
             down.setIntegerValueField(.mouseEventClickState, value: clickState)
             up.setIntegerValueField(.mouseEventClickState, value: clickState)
-            down.post(tap: .cghidEventTap); markPosted()
+            down.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 20_000_000)
-            up.post(tap: .cghidEventTap); markPosted()
+            up.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
     }
@@ -196,8 +196,8 @@ public final class ActionExecutor: @unchecked Sendable {
                 down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
             }
-            down.post(tap: .cghidEventTap); markPosted()
-            up.post(tap: .cghidEventTap); markPosted()
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
             offset = end
         }
     }
@@ -210,8 +210,8 @@ public final class ActionExecutor: @unchecked Sendable {
         let source = Self.makeSource()
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: false) else { return }
-        down.post(tap: .cghidEventTap); markPosted()
-        up.post(tap: .cghidEventTap); markPosted()
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
     }
 
     private func scroll(amount: Double) {
@@ -226,7 +226,7 @@ public final class ActionExecutor: @unchecked Sendable {
         let lines = Int32(min(max(-amount, -1_000), 1_000))
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line,
                                   wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else { return }
-        event.post(tap: .cghidEventTap); markPosted()
+        event.post(tap: .cghidEventTap)
     }
 
     /// Maps the prompt's key names to virtual keycodes.

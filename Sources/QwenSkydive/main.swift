@@ -212,7 +212,7 @@ final class AgentLoop {
 
     /// The Esc-twice stop must be armed now, not just once at launch.
     private var killSwitchHealthy: Bool {
-        killSwitchOn && monitor.isActive && CGPreflightListenEventAccess()
+        killSwitchOn && monitor.isActive && monitor.isTapEnabled && CGPreflightListenEventAccess()
     }
 
     func run() async {
@@ -317,6 +317,14 @@ final class AgentLoop {
         }
 
         while running && !interrupted {
+            // Acting without a working Esc-twice stop is not allowed, even if it
+            // was lost mid-run (Input Monitoring revoked, tap disabled).
+            if config.live && !killSwitchHealthy {
+                interrupt()
+                present(status: "need_input", points: [], telemetry: "",
+                        message: "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again.", seconds: 6)
+                break
+            }
             // A held button (drag, open menu) means the user is still in control.
             if config.live && NSEvent.pressedMouseButtons != 0 {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
@@ -492,7 +500,11 @@ final class AgentLoop {
         actions.show = { [weak self] in self?.panel?.show() }
         actions.stop = { [weak self] in self?.interrupt() }
         actions.settings = { [weak self] in self?.showSetup(firstRun: false) }
-        actions.quit = { [weak self] in self?.interrupt(); exit(0) }
+        actions.quit = { [weak self] in
+            self?.interrupt()
+            Settings.shared.persistAPIKey()
+            exit(0)
+        }
         menuActions = actions
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Skydive")
@@ -563,6 +575,12 @@ final class AgentLoop {
         guard panelMode else { return }
         if let problem = Settings.shared.endpointProblem {
             present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 6)
+            showSetup(firstRun: false)
+            return
+        }
+        if !Settings.shared.endpointConfirmed {
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "I send clips of your screen to the model server. Confirm it in Settings → Model first.", seconds: 8)
             showSetup(firstRun: false)
             return
         }

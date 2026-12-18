@@ -56,6 +56,12 @@ final class Settings {
         get { HotkeyChoice(rawValue: defaults.string(forKey: "hotkey") ?? "") ?? .fn }
         set { defaults.set(newValue.rawValue, forKey: "hotkey"); post() }
     }
+    /// The user has seen and accepted where screen clips are sent. The built-in
+    /// default address is never used for uploads until they do.
+    var endpointConfirmed: Bool {
+        get { defaults.bool(forKey: "endpointConfirmed") }
+        set { defaults.set(newValue, forKey: "endpointConfirmed") }
+    }
     var setupDone: Bool {
         get { defaults.bool(forKey: "setupDone") }
         set { defaults.set(newValue, forKey: "setupDone") }

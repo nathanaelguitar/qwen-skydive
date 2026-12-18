@@ -175,11 +175,13 @@ final class DragHelper {
 
     private func reposition() {
         guard let panel else { return }
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: panel.frame.midX, y: panel.frame.midY)) })
+        let settings = settingsFrame()
+        let anchor = settings.map { NSPoint(x: $0.midX, y: $0.midY) } ?? NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) })
             ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var origin: NSPoint
-        if let s = settingsFrame() {
+        if let s = settings {
             origin = NSPoint(x: s.midX - Self.size.width / 2, y: s.minY - Self.size.height - 10)
             // No room under the window: tuck it inside, along the bottom.
             if origin.y < visible.minY { origin.y = s.minY + 16 }
