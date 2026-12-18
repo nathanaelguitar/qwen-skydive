@@ -44,6 +44,9 @@ final class HotkeyMonitor {
     /// Installs the tap if permissions allow; safe to call repeatedly.
     @discardableResult
     func start() -> Bool {
+        if let tap, !CGEvent.tapIsEnabled(tap: tap), CGPreflightListenEventAccess() {
+            stop()   // macOS disabled or invalidated it (permission revoked and restored): rebuild
+        }
         if tap != nil {
             // A listen-only tap cannot swallow ⌘Space / ⌃Space: rebuild it as
             // soon as Accessibility arrives.

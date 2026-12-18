@@ -928,6 +928,17 @@ final class AgentLoop {
         guard panelMode else { return }
         // The panel shows the mode last announced in this copy. If the shared setting moved
         // since (another running copy), the user has not seen what they are about to run.
+        if Settings.shared.endpointURL != observedEndpoint {
+            // Another running copy moved the shared server address: what is typed here
+            // was written for the server this panel last showed.
+            observedEndpoint = Settings.shared.endpointURL
+            panel?.restoreDraft(text)
+            panel?.show()
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "The server address was changed elsewhere. Check Settings → Model, then press Return again.",
+                    seconds: 6)
+            return
+        }
         if Settings.shared.live != observedLive {
             observedLive = Settings.shared.live
             panel?.setLive(observedLive)
