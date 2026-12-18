@@ -463,9 +463,14 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         let mean = Double(total) / Double(grid.count)
         if mean > config.deltaThreshold {
-            stateLock.lock(); significantSinceLastSend = true; stateLock.unlock()
+            stateLock.lock(); significantSinceLastSend = true; significantChanges += 1; stateLock.unlock()
         }
     }
+
+    /// Counts large on-screen changes since the app started (never reset, so two
+    /// readings can be compared to see whether the screen moved in between).
+    public var significantChangeCount: Int { stateLock.withLock { significantChanges } }
+    private var significantChanges = 0
 
     // MARK: Trigger + clip assembly (agent loop)
 

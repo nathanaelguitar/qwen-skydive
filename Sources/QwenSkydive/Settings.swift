@@ -71,6 +71,7 @@ final class Settings {
                 let complete = URL(string: t).map {
                     ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host() != nil
                         && $0.path.hasSuffix("/chat/completions")
+                        && $0.query == nil && $0.fragment == nil   // no key can ride along in the address
                 } ?? false
                 if !complete {
                     // Unusable as typed and not saved: block use and testing until it is
@@ -179,7 +180,7 @@ final class Settings {
 
     var endpointProblem: String? {
         if incompleteAddress {
-            return "The server address isn’t complete yet. It should look like http://host:8000/v1/chat/completions."
+            return "The server address isn’t complete yet. It should look like http://host:8000/v1/chat/completions, with no ?query. Use the API key field for keys."
         }
         if addressHasCredentials {
             return "Remove the username and password from the server address and use the API key field instead."

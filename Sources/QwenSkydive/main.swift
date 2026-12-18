@@ -672,6 +672,9 @@ final class AgentLoop {
         // The app that was in front when the screen was captured for this plan,
         // not when the reply came back.
         let frontAtStart = plannedFront
+        // The screen the step was planned on must still be the screen at the end:
+        // a page that finished loading or a dialog in the same app is a different target.
+        let changesAtStart = recorder.significantChangeCount
         if config.live && (frontAtStart == nil || NSWorkspace.shared.frontmostApplication == nil) { return false }
         for remaining in stride(from: 3, through: 1, by: -1) {
             present(status: "need_input", points: [], telemetry: "",
@@ -688,6 +691,10 @@ final class AgentLoop {
                 if interrupted || !running || Task.isCancelled { return false }
                 if let frontAtStart, NSWorkspace.shared.frontmostApplication?.processIdentifier != frontAtStart {
                     interrupt()
+                    return false
+                }
+                if recorder.significantChangeCount != changesAtStart {
+                    client.injectUserText("(The screen changed while waiting for confirmation, so the step was not run. Plan again from the new screen.)")
                     return false
                 }
             }
