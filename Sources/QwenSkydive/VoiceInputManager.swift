@@ -17,7 +17,8 @@ public final class VoiceInputManager {
     nonisolated(unsafe) private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     nonisolated(unsafe) private var request: SFSpeechAudioBufferRecognitionRequest?
     nonisolated(unsafe) private var task: SFSpeechRecognitionTask?
-    private let onSteering: (String) -> Void
+    /// Receives a finished phrase and the mic generation it was heard in.
+    private let onSteering: (String, Int) -> Void
     nonisolated(unsafe) public private(set) var isListening = false
     /// True between `start()` and `stop()`. The recognizer restarts after
     /// silence or an error only while this is set, so a finished run never
@@ -28,7 +29,7 @@ public final class VoiceInputManager {
     /// one.
     nonisolated(unsafe) private var session = 0
 
-    public init(onSteering: @escaping @Sendable (String) -> Void) {
+    public init(onSteering: @escaping @Sendable (String, Int) -> Void) {
         self.onSteering = onSteering
     }
 
@@ -67,6 +68,8 @@ public final class VoiceInputManager {
     /// Bumped on every start and stop so permission callbacks that belong to an
     /// earlier on/off cycle cannot start a second recognition.
     nonisolated(unsafe) private var startGeneration = 0
+    /// Identifies the current on/off cycle of the mic.
+    public var generationToken: Int { startGeneration }
 
     public func stop() {
         wantsListening = false
@@ -158,7 +161,7 @@ public final class VoiceInputManager {
     /// phrase often keeps growing after it.
     private func receive(phrase: String, isFinal: Bool, ended: Bool, session: Int) {
         guard session == self.session else { return }
-        if isFinal, !phrase.isEmpty { onSteering(phrase) }
+        if isFinal, !phrase.isEmpty { onSteering(phrase, startGeneration) }
         if ended { restartIfWanted() }
     }
 

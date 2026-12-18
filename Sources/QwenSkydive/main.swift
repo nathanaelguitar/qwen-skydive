@@ -209,8 +209,8 @@ final class AgentLoop {
         monitor = InterruptMonitor()
         monitor.setInterruptHandler { [weak self] in self?.interrupt() }
         if options.voice || options.goal.isEmpty {
-            let voice = VoiceInputManager { [weak self] phrase in
-                Task { @MainActor in self?.heard(phrase) }
+            let voice = VoiceInputManager { [weak self] phrase, token in
+                Task { @MainActor in self?.heard(phrase, token: token) }
             }
             voice.onFailure = { [weak self] in self?.panel?.setMic(false) }
             self.voice = voice
@@ -575,7 +575,12 @@ final class AgentLoop {
         // An open menu (the status item's) keeps a live run paused until it closes.
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.menuTracking = true }
+            MainActor.assumeIsolated {
+                self?.menuTracking = true
+                // Opening a menu (even by keyboard) is the user taking control:
+                // drop the plan and the running batch now.
+                self?.userTookOver(isMove: false, at: nil)
+            }
         }
         NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -728,6 +733,7 @@ final class AgentLoop {
         }
         currentGoal = text
         submittedLive = Settings.shared.live
+        stopReason = nil   // a reason left by an earlier session must not leak into this one
         sessionReady = false
         pendingSteering = []
         // Set up front so a Stop pressed while the session is still starting
@@ -739,7 +745,9 @@ final class AgentLoop {
         sessionTask = Task { await runSession() }
     }
 
-    private func heard(_ phrase: String) {
+    private func heard(_ phrase: String, token: Int) {
+        // A phrase from an earlier on/off cycle of the mic is stale.
+        if let voice, voice.generationToken != token { return }
         // A phrase finished after the mic was switched off must be ignored.
         if panelMode, panel?.isMicOn != true || panel?.isVisible != true { return }
         if panelMode {
