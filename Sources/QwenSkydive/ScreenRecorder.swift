@@ -69,6 +69,17 @@ final class H264ClipEncoder: @unchecked Sendable {
 
     enum EncoderError: Error { case writerSetup, appendFailed }
 
+    /// Removes this app's leftover clip files (quit mid-encode, crash). Only files
+    /// named qwen-skydive-*.mp4 that are at least `olderThan` seconds old.
+    static func removeLeftoverClips(olderThan seconds: TimeInterval) {
+        let dir = FileManager.default.temporaryDirectory
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in files where f.lastPathComponent.hasPrefix("qwen-skydive-") && f.pathExtension == "mp4" {
+            let modified = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date().timeIntervalSince(modified) >= seconds { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+
     init(width: Int, height: Int, fps: Double) throws {
         self.outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("qwen-skydive-\(UUID().uuidString).mp4")

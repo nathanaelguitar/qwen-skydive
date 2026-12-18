@@ -105,6 +105,7 @@ final class Settings {
     }
     /// Confirms `tested` only if it is still the saved address, so a slow test
     /// can never approve an address that was changed in the meantime.
+    func revokeConfirmation() { defaults.removeObject(forKey: "confirmedEndpoint") }
     func confirmEndpoint(tested: String) {
         let t = tested.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else { return }

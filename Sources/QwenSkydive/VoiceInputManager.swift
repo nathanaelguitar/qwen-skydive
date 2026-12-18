@@ -164,7 +164,10 @@ public final class VoiceInputManager {
     private func receive(phrase: String, isFinal: Bool, ended: Bool, session: Int) {
         guard session == self.session else { return }
         if isFinal, !phrase.isEmpty { onSteering(phrase, startGeneration) }
-        if ended { restartIfWanted() }
+        // The recognised phrase is delivered through a main-actor task queued by
+        // onSteering; restart after it, or a failed restart (which switches the mic
+        // off) could make that phrase be discarded.
+        if ended { Task { @MainActor [weak self] in self?.restartIfWanted() } }
     }
 
     private func restartIfWanted() {

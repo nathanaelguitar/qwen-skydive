@@ -106,6 +106,8 @@ final class SetupModel {
             connection = .failed(problem)
             return
         }
+        // The earlier approval stands only if this fresh test also succeeds.
+        Settings.shared.revokeConfirmation()
         connection = .testing
         let generation = testGeneration
         let testedAddress = Settings.shared.endpoint

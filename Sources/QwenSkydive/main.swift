@@ -246,6 +246,7 @@ final class AgentLoop {
     }
 
     func run() async {
+        H264ClipEncoder.removeLeftoverClips(olderThan: 600)   // from an earlier crash or quit
         installConfirmHandler()
         let mode = config.live ? "LIVE" : "DRY-RUN (pass --live to act)"
         if panelMode {
@@ -393,6 +394,13 @@ final class AgentLoop {
             guard recorder.consumeTrigger() else {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
+            }
+            if let dropped = frontDroppedAt {
+                frontDroppedAt = nil
+                let wait = 0.9 - Date().timeIntervalSince(dropped)
+                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+                if interrupted { break }
+                plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             }
             if !recorder.isCaptureAlive {
                 stopReason = "Screen capture stopped, so I stopped. Check Screen Recording, then try again."
@@ -545,6 +553,9 @@ final class AgentLoop {
     private var submittedEndpoint: URL?
     private var observedEndpoint: URL? = Settings.shared.endpointURL
     private var plannedFront: pid_t?
+    /// When a batch was dropped because another app came to the front: planning must
+    /// wait for frames of the new screen before it trusts the new front app.
+    private var frontDroppedAt: Date?
     /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
     private var modifiersHeld: Bool {
         !NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -566,6 +577,7 @@ final class AgentLoop {
            NSWorkspace.shared.frontmostApplication?.processIdentifier != planned {
             // The model's history already lists these actions as sent: say they were not run.
             client.injectUserText("(Another app came to the front, so your remaining actions were not run. Plan again from the new screen.)")
+            frontDroppedAt = Date()
             return true
         }
         return false
@@ -699,6 +711,7 @@ final class AgentLoop {
         actions.quit = { [weak self] in
             self?.interrupt()
             Settings.shared.persistAPIKey()
+            H264ClipEncoder.removeLeftoverClips(olderThan: 0)   // a clip being encoded right now
             exit(0)
         }
         menuActions = actions
