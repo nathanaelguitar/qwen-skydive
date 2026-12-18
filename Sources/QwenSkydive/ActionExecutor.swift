@@ -84,12 +84,13 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// Asked before every live action; false means stop the batch now (the
     /// Esc-twice stop was lost). Set by the agent loop.
-    public var mayContinue: (@Sendable () async -> Bool)?
+    /// Called with (index in the batch, whether this is the re-check after a confirmation).
+    public var mayContinue: (@Sendable (Int, Bool) async -> Bool)?
 
     public func execute(_ actions: [AgentAction]) async {
-        for action in actions {
+        for (index, action) in actions.enumerated() {
             if isCancelled || Task.isCancelled { return }
-            if config.live, let mayContinue, !(await mayContinue()) { return }
+            if config.live, let mayContinue, !(await mayContinue(index, false)) { return }
             // A Stop or takeover can arrive while that check was suspended.
             if isCancelled || Task.isCancelled { return }
             // A present `confirm` always means "ask first", even when blank.
@@ -98,7 +99,7 @@ public final class ActionExecutor: @unchecked Sendable {
                 guard await confirmHandler(reason.isEmpty ? "Do an irreversible step" : reason),
                       !isCancelled, !Task.isCancelled else { return }
                 // Three seconds passed: the whole guard applies again before the step fires.
-                if let mayContinue, !(await mayContinue()) { return }
+                if let mayContinue, !(await mayContinue(index, true)) { return }
                 if isCancelled || Task.isCancelled { return }
             }
             await run(action)

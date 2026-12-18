@@ -1,5 +1,6 @@
 import AppKit
 import Speech
+import AVFoundation
 import Carbon.HIToolbox
 import Foundation
 
@@ -221,6 +222,14 @@ final class AgentLoop {
                 // if it was denied, say so and open the right pane.
                 let speech = SFSpeechRecognizer.authorizationStatus()
                 // Only the app asks for this; a command-line run just goes on without voice.
+                let micDenied = AVAudioApplication.shared.recordPermission == .denied
+                if self.panelMode && micDenied && !(speech == .denied || speech == .restricted) {
+                    if self.running { self.interrupt() }
+                    self.present(status: "need_input", points: [], telemetry: "",
+                                 message: "Allow Microphone for Qwen Skydive in System Settings → Privacy & Security, then try the mic again.",
+                                 seconds: 8)
+                    Permission.microphone.openSettings()
+                }
                 if self.panelMode && (speech == .denied || speech == .restricted) {
                     // Opening System Settings moves the foreground app: a running
                     // plan was made for the previous one, so end the run first.
@@ -452,6 +461,7 @@ final class AgentLoop {
             let clip: Data
             do {
                 clip = try await recorder.captureClip()
+                plannedChanges = recorder.significantChangeCount
             } catch {
                 print("skydive: clip failed — \(error)")
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -597,6 +607,8 @@ final class AgentLoop {
     private var plannedFront: pid_t?
     private var plannedAt = Date.distantPast
     private var plannedInterruptions = 0
+    /// recorder.significantChangeCount when the plan's clip was captured.
+    private var plannedChanges = 0
     /// When a batch was dropped because another app came to the front: planning must
     /// wait for frames of the new screen before it trusts the new front app.
     private var frontDroppedAt: Date?
@@ -652,8 +664,15 @@ final class AgentLoop {
     }
 
     private func installConfirmHandler() {
-        executor.mayContinue = { [weak self] in
-            await MainActor.run { !(self?.liveActionBlocked() ?? true) }
+        executor.mayContinue = { [weak self] index, afterConfirm in
+            await MainActor.run {
+                guard let self, !self.liveActionBlocked() else { return false }
+                // Later actions follow the agent's own earlier ones, which change the screen
+                // on purpose: re-baseline there. The first action (and the check after a
+                // countdown) must still match the screen the plan was made from.
+                if index > 0 && !afterConfirm { self.plannedChanges = self.recorder.significantChangeCount }
+                return true
+            }
         }
         executor.confirmHandler = { [weak self] reason in
             guard let self else { return true }
@@ -674,7 +693,6 @@ final class AgentLoop {
         let frontAtStart = plannedFront
         // The screen the step was planned on must still be the screen at the end:
         // a page that finished loading or a dialog in the same app is a different target.
-        let changesAtStart = recorder.significantChangeCount
         if config.live && (frontAtStart == nil || NSWorkspace.shared.frontmostApplication == nil) { return false }
         for remaining in stride(from: 3, through: 1, by: -1) {
             present(status: "need_input", points: [], telemetry: "",
@@ -693,7 +711,7 @@ final class AgentLoop {
                     interrupt()
                     return false
                 }
-                if recorder.significantChangeCount != changesAtStart {
+                if recorder.significantChangeCount != plannedChanges {
                     client.injectUserText("(The screen changed while waiting for confirmation, so the step was not run. Plan again from the new screen.)")
                     return false
                 }
