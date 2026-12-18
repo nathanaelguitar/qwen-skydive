@@ -485,11 +485,10 @@ final class AgentLoop {
                 if Date() < pausedUntil { continue }
                 // Seconds may have passed since the last check (model reply,
                 // countdown): re-validate right before acting.
-                if killSwitchLost() { break }
-                // The plan was made from the screen of one app; if another came to the
-                // front while the model thought (a dialog, a notification), re-plan.
-                if let planned = plannedFront,
-                   NSWorkspace.shared.frontmostApplication?.processIdentifier != planned { continue }
+                // Also: if another app came to the front while the model thought (a
+                // dialog, a notification), or capture died, the plan is stale.
+                if killSwitchLost() || interrupted { break }
+                if liveActionBlocked() { if interrupted { break }; continue }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
                 let actions = Task { await executor.execute(response.actions) }
@@ -553,9 +552,24 @@ final class AgentLoop {
     private var recorderStop: Task<Void, Never>?
 
     /// Wires the "about to do something irreversible" countdown into the executor.
+    /// Checked before the batch and before every live action: the plan is only valid
+    /// while the kill switch works, the screen it was made from is still being
+    /// captured, and the same app is still in front.
+    private func liveActionBlocked() -> Bool {
+        if killSwitchLost() { return true }
+        if config.live && !recorder.isCaptureAlive {
+            stopReason = "Screen capture stopped, so I stopped. Check Screen Recording, then try again."
+            interrupt()
+            return true
+        }
+        if let planned = plannedFront,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != planned { return true }
+        return false
+    }
+
     private func installConfirmHandler() {
         executor.mayContinue = { [weak self] in
-            await MainActor.run { !(self?.killSwitchLost() ?? true) }
+            await MainActor.run { !(self?.liveActionBlocked() ?? true) }
         }
         executor.confirmHandler = { [weak self] reason in
             guard let self else { return true }
@@ -966,7 +980,7 @@ final class AgentLoop {
         present(status: hudStatus, points: [], telemetry: "", message: message, seconds: 6)
         // Text drafted as preview steering must not become a live task when the
         // mode was switched during the run.
-        if config.live != Settings.shared.live { panel?.clearDraft() }
+        if config.live != Settings.shared.live || submittedEndpoint != Settings.shared.endpointURL { panel?.clearDraft() }
         panel?.setLive(Settings.shared.live)
         panel?.setRunning(false)
         panel?.setStatus(hudStatus)
