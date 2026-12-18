@@ -156,7 +156,10 @@ final class Settings {
     func persistAPIKey() {
         var ok = true
         for o in dirtyKeyOrigins where o != "invalid" {
-            if Keychain.write("apiKey:" + o, keyCache[o] ?? "") { dirtyKeyOrigins.remove(o) } else { ok = false }
+            if Keychain.write("apiKey:" + o, keyCache[o] ?? "") {
+                dirtyKeyOrigins.remove(o)
+                keyCache[o] = nil   // saved: later reads see the Keychain, so another copy's newer key is honoured
+            } else { ok = false }
         }
         keychainFailed = !ok
     }
