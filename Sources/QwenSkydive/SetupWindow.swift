@@ -25,7 +25,13 @@ final class SetupModel {
     }
     private var loadingKey = false
     /// Bumped on every edit so a slow connection test cannot overwrite a newer state.
-    private var testGeneration = 0
+    /// Shared by every Settings window: a test started in a closed window must not
+    /// be able to change the approval a newer window gave.
+    nonisolated(unsafe) private static var sharedGeneration = 0
+    private var testGeneration: Int {
+        get { Self.sharedGeneration }
+        set { Self.sharedGeneration = newValue }
+    }
     var model: String { didSet { Settings.shared.model = model } }
     var apiKey: String {
         didSet {
@@ -459,7 +465,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             let config = NSWorkspace.OpenConfiguration()
             config.createsNewApplicationInstance = true
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
-                if error == nil { DispatchQueue.main.async { exit(0) } }
+                if error == nil { DispatchQueue.main.async { H264ClipEncoder.removeOwnInFlightClips(); exit(0) } }
             }
             return
         }
@@ -471,6 +477,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         } else { return }
         // Only quit once the replacement really started.
         guard (try? task.run()) != nil else { return }
+        H264ClipEncoder.removeOwnInFlightClips()
         exit(0)
     }
 }

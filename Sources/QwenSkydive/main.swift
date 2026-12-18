@@ -400,6 +400,11 @@ final class AgentLoop {
                 let wait = 0.9 - Date().timeIntervalSince(dropped)
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 if interrupted { break }
+                // The new app's first frame must exist before its pid is trusted.
+                for _ in 0..<20 where (recorder.latestFrameDate ?? .distantPast) < dropped.addingTimeInterval(0.5) {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                if interrupted { break }
                 plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             }
             if !recorder.isCaptureAlive {
@@ -654,6 +659,7 @@ final class AgentLoop {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Settings.shared.persistAPIKey() }
+            H264ClipEncoder.removeOwnInFlightClips()   // ⌘Q or any normal exit mid-encode
         }
         hud.usePanel(bottomY: panel.pillBottomY)
         // ⌘H hides the whole app without going through the panel's hide():

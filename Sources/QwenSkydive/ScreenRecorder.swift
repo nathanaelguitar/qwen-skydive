@@ -69,6 +69,12 @@ final class H264ClipEncoder: @unchecked Sendable {
 
     enum EncoderError: Error { case writerSetup, appendFailed }
 
+    deinit {
+        // Every exit path, including setup/append/finish failures, ends here.
+        Self.untrack(outputURL)
+        try? FileManager.default.removeItem(at: outputURL)
+    }
+
     /// Removes this app's leftover clip files (quit mid-encode, crash). Only files
     /// named qwen-skydive-*.mp4 that are at least `olderThan` seconds old.
     /// Clips this process is encoding right now (a quit must not leave them behind,
@@ -434,6 +440,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     /// Assembles the last 1.0-1.5 s of frames into an in-memory H.264 MP4.
     /// False once the capture stream has stopped or failed: nothing on screen is current.
+    public var latestFrameDate: Date? { ring.latest()?.at }
     public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil } }
 
     public func captureClip() async throws -> Data {
