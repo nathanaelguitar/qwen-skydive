@@ -57,9 +57,16 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// Runs one batch of actions in order. Returns after the last action
     /// finishes or as soon as a cancel arrives.
+    /// Called before an action the model marked irreversible (live runs only).
+    /// Returns false when the user cancelled during the countdown.
+    public var confirmHandler: (@Sendable (String) async -> Bool)?
+
     public func execute(_ actions: [AgentAction]) async {
         for action in actions {
             if isCancelled || Task.isCancelled { return }
+            if config.live, let reason = action.confirm, !reason.isEmpty, let confirmHandler {
+                guard await confirmHandler(reason), !isCancelled, !Task.isCancelled else { return }
+            }
             await run(action)
         }
     }

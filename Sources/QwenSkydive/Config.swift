@@ -34,9 +34,13 @@ public struct AgentAction: Sendable, Codable {
     public var key: String?
     public var amount: Double?
     public var duration: Double?
+    /// Set by the model on an irreversible step (send, delete, buy, post):
+    /// a short description of what is about to happen. The app gives the user
+    /// a few seconds to cancel before firing it.
+    public var confirm: String?
 
     enum CodingKeys: String, CodingKey {
-        case kind, text, key, amount, duration
+        case kind, text, key, amount, duration, confirm
         case point2D = "point_2d"
     }
 }

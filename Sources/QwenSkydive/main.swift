@@ -203,6 +203,7 @@ final class AgentLoop {
     }
 
     func run() async {
+        installConfirmHandler()
         let mode = config.live ? "LIVE" : "DRY-RUN (pass --live to act)"
         if panelMode {
             print("skydive: panel mode — \(mode)")
@@ -248,6 +249,7 @@ final class AgentLoop {
             config = Settings.shared.makeConfig(goal: currentGoal)
             client = BasaltClient(config: config)
             executor = ActionExecutor(config: config)
+        installConfirmHandler()
         }
         running = true
         interrupted = false
@@ -364,6 +366,30 @@ final class AgentLoop {
 
     private var lastStatus = "acting"
     private var failedRequests = 0
+
+    /// Wires the "about to do something irreversible" countdown into the executor.
+    private func installConfirmHandler() {
+        executor.confirmHandler = { [weak self] reason in
+            guard let self else { return true }
+            return await self.confirmCountdown(reason)
+        }
+    }
+
+    /// A three-second heads-up before a send/delete/buy/post. Esc twice, the
+    /// stop button, the shortcut, or touching the mouse cancels it.
+    private func confirmCountdown(_ reason: String) async -> Bool {
+        for remaining in stride(from: 3, through: 1, by: -1) {
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "About to \(reason.prefix(1).lowercased() + reason.dropFirst()) in \(remaining)… move the mouse or press Esc twice to cancel.",
+                    seconds: 1.3)
+            for _ in 0..<4 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if interrupted || !running || Date() < pausedUntil || Task.isCancelled { return false }
+            }
+        }
+        present(status: "acting", points: [], telemetry: "", message: reason)
+        return true
+    }
     private let setupWindow = SetupWindow()
     private let hotkeys = HotkeyMonitor()
     private var permissionTimer: Timer?
@@ -572,6 +598,15 @@ final class AgentLoop {
 // Line-buffer stdout: a piped or redirected run should show progress as it
 // happens rather than losing everything if the process is stopped.
 setlinebuf(stdout)
+
+if CommandLine.arguments.contains("--probe-server") {
+    let args = CommandLine.arguments
+    let endpoint = args.firstIndex(of: "--endpoint").flatMap { args.indices.contains($0 + 1) ? URL(string: args[$0 + 1]) : nil }
+        ?? ProcessInfo.processInfo.environment["BASALT_ENDPOINT"].flatMap(URL.init(string:))
+        ?? Config.defaultEndpoint
+    exit(await SelfTest.probeServer(endpoint: endpoint, model: Config.defaultModel,
+                                    apiKey: ProcessInfo.processInfo.environment["BASALT_API_KEY"]))
+}
 
 if CommandLine.arguments.contains("--selftest") {
     exit(await SelfTest.run())

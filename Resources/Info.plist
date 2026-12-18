@@ -24,6 +24,13 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- The model server is one the user runs themselves (Basalt on a
+             Tailscale address), usually plain http. -->
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>

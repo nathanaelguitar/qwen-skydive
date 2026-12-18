@@ -83,6 +83,7 @@ enum SelfTest {
         }
 
         failures.append(contentsOf: fnTapFailures())
+        failures.append(contentsOf: schemaFailures())
         print("selftest: clip \(bytes.count) bytes, duration \(String(format: "%.3f", duration))s, track \(Int(size.width))x\(Int(size.height)), \(sampleTimes.count) samples, codec \(codec)")
         if failures.isEmpty {
             print("selftest: OK — encoder produces a valid timed H.264 clip")
@@ -177,6 +178,53 @@ enum SelfTest {
         _ = d.flagsChanged(fnDown: false, otherModifiers: false, at: 0.1)
         _ = d.flagsChanged(fnDown: true, otherModifiers: false, at: 5)
         check("second tap works", d.flagsChanged(fnDown: false, otherModifiers: false, at: 5.1), true)
+        return failures
+    }
+
+    /// Hidden `--probe-server`: sends a synthetic 5-frame clip through the real
+    /// `BasaltClient` to the configured server and prints the parsed reply.
+    /// Proves the video request format, auth and JSON schema end to end
+    /// without needing screen permission.
+    static func probeServer(endpoint: URL, model: String, apiKey: String?) async -> Int32 {
+        do {
+            let encoder = try H264ClipEncoder(width: 1280, height: 720, fps: 4)
+            try encoder.start()
+            for index in 0..<5 {
+                guard let buffer = syntheticFrame(width: 1280, height: 720, phase: index) else { return 1 }
+                try encoder.append(buffer, at: Double(index) / 4)
+            }
+            let clip = try await encoder.finish()
+            let config = Config(endpoint: endpoint, apiKey: apiKey, model: model,
+                                goal: "Describe the moving shapes in the clip in your thought, then set status done.",
+                                fps: 4, reasoning: .none, live: false)
+            let client = BasaltClient(config: config)
+            client.seed(goal: config.goal)
+            let started = Date()
+            let reply = try await client.send(videoBase64: clip.base64EncodedString())
+            print("probe: HTTP ok in \(String(format: "%.1f", Date().timeIntervalSince(started)))s, clip \(clip.count) bytes")
+            print("probe: status=\(reply.status.rawValue) actions=\(reply.actions.count)")
+            print("probe: thought — \(reply.thought)")
+            return 0
+        } catch {
+            print("probe: FAILED — \(error)")
+            return 1
+        }
+    }
+
+    /// The model's reply schema, including the optional irreversible-step flag.
+    static func schemaFailures() -> [String] {
+        let json = """
+        {"thought":"Sending it.","status":"acting","actions":[
+          {"kind":"click","point_2d":[500,500]},
+          {"kind":"key_press","key":"return","confirm":"Send the message to Sam"}]}
+        """
+        guard let reply = try? JSONDecoder().decode(AgentResponse.self, from: Data(json.utf8)) else {
+            return ["schema: reply with a confirm field failed to decode"]
+        }
+        var failures: [String] = []
+        if reply.actions.count != 2 { failures.append("schema: expected 2 actions, got \(reply.actions.count)") }
+        if reply.actions.first?.confirm != nil { failures.append("schema: plain click should have no confirm") }
+        if reply.actions.last?.confirm != "Send the message to Sam" { failures.append("schema: confirm text lost") }
         return failures
     }
 }

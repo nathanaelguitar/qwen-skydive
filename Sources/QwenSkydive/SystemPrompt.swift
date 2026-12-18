@@ -27,6 +27,11 @@ enum SystemPrompt {
     - {"kind":"wait","duration":0.5}              seconds; use after clicks \
     that open menus or windows
 
+    IRREVERSIBLE STEPS: when an action sends a message or email, deletes or \
+    overwrites files, buys something, or posts publicly, add \
+    "confirm":"<what is about to happen, under 8 words>" to THAT action. The \
+    user gets a few seconds to cancel it.
+
     COORDINATES: point_2d is normalized 0..1000 on BOTH axes, [x, y], \
     origin top-left. Click the CENTER of the target control, not its edge. \
     Estimate from the clip; do not emit coordinates outside 0..1000.

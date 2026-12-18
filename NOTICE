@@ -1,0 +1,12 @@
+Qwen Skydive
+Copyright 2026 the qwen-skydive authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It is an independent project. It is not affiliated with, endorsed by, or
+sponsored by OpenAI. "Skydive" is the name of a feature in OpenAI's ChatGPT
+app; this project is unrelated to it and shares no code with it.
+
+It talks to a model server you run yourself (for example Basalt serving a
+Qwen model) and uses only Apple system frameworks; it bundles no third-party
+code.

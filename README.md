@@ -74,6 +74,8 @@ rebuilds; otherwise it signs ad hoc and you will be asked again after each rebui
 - **Mouse takeover**: move the mouse during a live run and it drops its current step and
   pauses; it resumes about 1.5 s after you stop.
 - The model's one-sentence thought appears in a bubble under the panel as it works.
+- Before anything irreversible (sending, deleting, buying, posting) the model flags the step
+  and you get a three-second countdown to cancel: move the mouse, press Esc twice, or hit stop.
 - It starts in **preview mode** (shows what it would do, touches nothing) until you turn on
   "Let Qwen Skydive click and type for me".
 
@@ -167,3 +169,11 @@ works on a machine.
 - macOS 15 or newer, Swift 6 toolchain.
 - A reachable Basalt server with Qwen4's vision path enabled. The default endpoint assumes the
   Spark on your tailnet; override with `--endpoint` or `BASALT_ENDPOINT` for anything else.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+qwen-skydive is an independent, open-source project. It is not affiliated with, endorsed
+by, or sponsored by OpenAI; "Skydive" is the name of a feature in OpenAI's ChatGPT app, and
+this project shares no code with it.
