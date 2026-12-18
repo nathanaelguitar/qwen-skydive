@@ -306,6 +306,9 @@ final class AgentLoop {
         executor.rearm()
         lastStatus = "acting"
         client.seed(goal: currentGoal)
+        for phrase in pendingSteering { client.injectUserText(phrase) }
+        pendingSteering = []
+        sessionReady = true
         present(status: "starting",
                 points: [],
                 telemetry: killSwitchOn ? "kill switch armed (Esc ×2)" : "kill switch OFF")
@@ -460,6 +463,9 @@ final class AgentLoop {
     private var failedRequests = 0
     /// Bumped whenever the user takes over; a reply planned before that is dropped.
     private var planEpoch = 0
+    /// False from submit until the new session's conversation is seeded.
+    private var sessionReady = false
+    private var pendingSteering: [String] = []
     /// Preview or live as it was when the goal was submitted; never upgraded later.
     private var submittedLive = false
     private var recorderStop: Task<Void, Never>?
@@ -634,6 +640,8 @@ final class AgentLoop {
         }
         currentGoal = text
         submittedLive = Settings.shared.live
+        sessionReady = false
+        pendingSteering = []
         // Set up front so a Stop pressed while the session is still starting
         // is kept, not wiped by the session's own initialisation.
         running = true
@@ -683,12 +691,16 @@ final class AgentLoop {
         pausedUntil = Date().addingTimeInterval(1.5)
         guard !alreadyPaused else { return }
         planEpoch += 1
+        let cutBatchShort = currentActions != nil
         currentRequest?.cancel()
         currentRequest = nil
         currentActions?.cancel()
         currentActions = nil
         executor.flushAndCancel()
         executor.rearm()
+        if cutBatchShort {
+            client.injectUserText("(The user took control mid-action: some of your last actions did not run. Plan again from the new screen.)")
+        }
         print("skydive: you moved the mouse — paused; resuming when you stop.")
         present(status: "paused", points: [], telemetry: "",
                 message: "You have control. I'll continue when you stop.")
@@ -716,6 +728,10 @@ final class AgentLoop {
     /// becomes the next instruction, rather than being queued behind it.
     func injectSteering(_ phrase: String) {
         guard running, !interrupted else { return }
+        if panelMode && !sessionReady {
+            pendingSteering.append(phrase)   // delivered once the new conversation exists
+            return
+        }
         print("[voice] steering — \(phrase)")
         planEpoch += 1   // a reply already on its way describes the old instruction
         currentRequest?.cancel()

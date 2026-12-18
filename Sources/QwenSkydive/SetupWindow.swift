@@ -265,6 +265,9 @@ struct SetupView: View {
                 Spacer()
                 Button("Test connection") { Task { await model.testConnection() } }
             }
+            Text("A successful test also approves this address to receive clips of your screen while a task runs. Only test servers you own or trust.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
