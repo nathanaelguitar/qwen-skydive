@@ -109,11 +109,12 @@ final class HotkeyMonitor {
             return false
         case .keyDown:
             fn.keyPressed()
-            guard event.getIntegerValueField(.keyboardEventKeycode) == 49,
-                  event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return false }
+            guard event.getIntegerValueField(.keyboardEventKeycode) == 49 else { return false }
             let mods = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
             let hit = (choice == .cmdSpace && mods == .maskCommand) || (choice == .ctrlSpace && mods == .maskControl)
-            if hit { onTrigger() }
+            // A held shortcut repeats: swallow the repeats too, but fire only once.
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            if hit && !isRepeat { onTrigger() }
             return hit && installedActive
         default:
             return false

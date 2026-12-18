@@ -85,6 +85,10 @@ final class SetupModel {
             connection = .failed("That address isn’t a valid http(s) URL.")
             return
         }
+        if let problem = Settings.shared.endpointProblem {
+            connection = .failed(problem)
+            return
+        }
         connection = .testing
         let generation = testGeneration
         let testedAddress = Settings.shared.endpoint

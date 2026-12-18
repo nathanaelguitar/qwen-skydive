@@ -234,7 +234,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         view.stopButton.isHidden = !running || passThrough
         // The mic button cannot be reached safely either (a click would fall
         // through to the app below), so it is hidden too.
-        view.micButton.isHidden = passThrough
+        // Kept visible (red) while listening, so recording is never hidden.
+        view.micButton.isHidden = passThrough && !micOn
         view.closeButton.isHidden = running
         if running { releaseFocus() }
         view.setPlaceholder(passThrough ? "Working… Esc twice to stop"
@@ -278,6 +279,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     func setMic(_ on: Bool) {
         micOn = on
         view.setMicOn(on)
+        if isRunning && live { view.micButton.isHidden = !on }
     }
 
     @objc private func micTapped() {

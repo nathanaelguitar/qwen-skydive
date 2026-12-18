@@ -119,7 +119,12 @@ final class Settings {
 
     /// Why the saved server address can't be used, or nil when it is fine.
     var endpointProblem: String? {
-        endpointURL == nil ? "The server address in Settings isn’t a valid http(s) address." : nil
+        guard let url = endpointURL else { return "The server address in Settings isn’t a valid http(s) address." }
+        // Clips are posted to this exact address, so it must be the chat endpoint.
+        if !url.path.lowercased().hasSuffix("/chat/completions") {
+            return "The server address should end with /v1/chat/completions."
+        }
+        return nil
     }
 
     func makeConfig(goal: String) -> Config {
