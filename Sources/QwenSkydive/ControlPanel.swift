@@ -165,6 +165,14 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.frame.minY + 16
     }
 
+    /// Back to the top centre of the primary display (after a display change).
+    func repositionOnPrimary() {
+        let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
+        panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
+                                     y: area.maxY - PanelView.size.height + 4))
+    }
+
     init(live: Bool) {
         self.live = live
         view = PanelView(frame: NSRect(origin: .zero, size: PanelView.size))

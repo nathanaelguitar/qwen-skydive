@@ -13,6 +13,12 @@ public final class OverlayHUD {
 
     /// In panel mode the control panel is the status UI, so the HUD draws no
     /// pill and anchors the speech bubble under the panel's bottom edge.
+    /// Follows the primary display after it was changed or unplugged.
+    public func refreshScreen() {
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        window.setFrame(screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900), display: true)
+    }
+
     public func usePanel(bottomY: CGFloat) {
         canvas.panelMode = true
         canvas.bubbleAnchorY = bottomY - window.frame.minY

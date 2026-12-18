@@ -537,6 +537,17 @@ final class AgentLoop {
             MainActor.assumeIsolated { Settings.shared.persistAPIKey() }
         }
         hud.usePanel(bottomY: panel.pillBottomY)
+        // Displays plugged in/out or resized: keep the panel and the
+        // countdown bubble on the primary display, where actions happen.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel else { return }
+                panel.repositionOnPrimary()
+                self.hud.refreshScreen()
+                self.hud.usePanel(bottomY: panel.pillBottomY)
+            }
+        }
 
         // Menu bar item: show the panel, stop the agent, quit.
         let actions = MenuActions()

@@ -68,9 +68,12 @@ rebuilds; otherwise it signs ad hoc and you will be asked again after each rebui
 ## Using it
 
 - **Summon** with the shortcut you picked (tap **fn**, **⌘ Space**, or **⌃ Space**) or the menu bar icon.
-- **Talk or type** a task and press Return, or tap the mic and speak. Typing or speaking
-  while it works steers the run.
-- **Stop** with the stop button, the shortcut, the menu bar item, or **Esc twice**.
+- **Talk or type** a task and press Return, or tap the mic and speak. In preview, typing
+  or speaking while it works steers the run. In **live** mode the panel is click-through so
+  the agent's own clicks reach the app underneath it: switch the mic on before you start to
+  steer by voice.
+- **Stop** with the shortcut, the menu bar item, or **Esc twice** (the stop button is
+  hidden during live runs for the same reason).
 - **Mouse takeover**: move the mouse during a live run and it drops its current step and
   pauses; it resumes about 1.5 s after you stop.
 - The model's one-sentence thought appears in a bubble under the panel as it works.

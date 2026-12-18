@@ -297,7 +297,7 @@ struct SetupView: View {
         Section("Start") {
             row("Summon", "Tap your shortcut, or use the menu bar icon.")
             row("Ask", "Type a task and press Return, or tap the mic and say it.")
-            row("Steer", "Type or talk while it works to change course.")
+            row("Steer", "In preview, type or talk while it works. In live mode, talk (mic on before you start); Esc twice stops.")
         }
         Section("Take back control") {
             row("Stop", "Press the stop button, your shortcut, or Esc twice.")
