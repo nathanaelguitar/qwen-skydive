@@ -104,7 +104,12 @@ final class Settings {
             if let cached = keyCache[o] { return cached }
             return Keychain.read("apiKey:" + o) ?? ""
         }
-        set { keyCache[origin] = newValue; post() }
+        set {
+            // While the address is rejected, a key must not be filed under the
+            // previously saved server.
+            guard !addressHasCredentials else { return }
+            keyCache[origin] = newValue; post()
+        }
     }
     /// Writes the current key to the Keychain (debounced by the caller).
     func persistAPIKey() {

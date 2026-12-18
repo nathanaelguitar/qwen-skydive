@@ -219,7 +219,8 @@ final class AgentLoop {
                 // Speech Recognition is a separate permission from the microphone:
                 // if it was denied, say so and open the right pane.
                 let speech = SFSpeechRecognizer.authorizationStatus()
-                if speech == .denied || speech == .restricted {
+                // Only the app asks for this; a command-line run just goes on without voice.
+                if self.panelMode && (speech == .denied || speech == .restricted) {
                     // Opening System Settings moves the foreground app: a running
                     // plan was made for the previous one, so end the run first.
                     if self.running { self.interrupt() }
@@ -665,7 +666,8 @@ final class AgentLoop {
                 // Screen clips must never keep flowing to a server the user just
                 // replaced: a changed address or key ends the run.
                 if self.running && self.sessionReady,
-                   Settings.shared.endpointURL != self.config.endpoint
+                   Settings.shared.endpointProblem != nil
+                    || Settings.shared.endpointURL != self.config.endpoint
                     || (Settings.shared.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)) != (self.config.apiKey ?? "") {
                     self.stopReason = "The server settings changed, so I stopped. Start the task again."
                     self.interrupt()
@@ -945,9 +947,10 @@ if CommandLine.arguments.contains("--probe-server") {
     do {
         let known: Set<String> = ["--endpoint", "--model", "--api-key"]
         var i = 1
+        var seen = Set<String>()
         while i < args.count {
             if args[i] == "--probe-server" { i += 1; continue }
-            guard known.contains(args[i]), args.indices.contains(i + 1) else {
+            guard known.contains(args[i]), seen.insert(args[i]).inserted, args.indices.contains(i + 1) else {
                 FileHandle.standardError.write(Data("probe: unsupported or incomplete argument \(args[i]). Use --endpoint URL, --model NAME, --api-key KEY.\n".utf8))
                 exit(2)
             }
