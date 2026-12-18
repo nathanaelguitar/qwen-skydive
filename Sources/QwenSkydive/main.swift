@@ -311,6 +311,10 @@ final class AgentLoop {
         }
 
         while running && !interrupted {
+            // A held button (drag, open menu) means the user is still in control.
+            if config.live && NSEvent.pressedMouseButtons != 0 {
+                pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
+            }
             if Date() < pausedUntil {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 continue
@@ -722,8 +726,12 @@ if CommandLine.arguments.contains("--probe-server") {
     let endpoint = args.firstIndex(of: "--endpoint").flatMap { args.indices.contains($0 + 1) ? URL(string: args[$0 + 1]) : nil }
         ?? ProcessInfo.processInfo.environment["BASALT_ENDPOINT"].flatMap(URL.init(string:))
         ?? Config.defaultEndpoint
-    exit(await SelfTest.probeServer(endpoint: endpoint, model: Config.defaultModel,
-                                    apiKey: ProcessInfo.processInfo.environment["BASALT_API_KEY"]))
+    func value(after flag: String) -> String? {
+        args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+    }
+    exit(await SelfTest.probeServer(endpoint: endpoint,
+                                    model: value(after: "--model") ?? Config.defaultModel,
+                                    apiKey: value(after: "--api-key") ?? ProcessInfo.processInfo.environment["BASALT_API_KEY"]))
 }
 
 if CommandLine.arguments.contains("--selftest") {

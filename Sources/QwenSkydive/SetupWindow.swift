@@ -275,7 +275,8 @@ struct SetupView: View {
 final class SetupWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     var onClose: () -> Void = {}
-    var isOpen: Bool { window?.isVisible == true }
+    /// Open until actually closed: a minimised window can be restored from the Dock.
+    var isOpen: Bool { window != nil }
     /// Runs before the window appears, whichever route opened it.
     var beforeShow: () -> Void = {}
 
@@ -302,6 +303,10 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        beforeShow()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -358,9 +363,16 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     /// permissions take effect.
     static func relaunch() {
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-n", Bundle.main.bundleURL.path]
-        try? task.run()
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            task.arguments = ["-n", Bundle.main.bundleURL.path]
+        } else if let exe = Bundle.main.executableURL {
+            // Standalone executable (swift run): start the same binary again.
+            task.executableURL = exe
+            task.arguments = Array(CommandLine.arguments.dropFirst())
+        } else { return }
+        // Only quit once the replacement really started.
+        guard (try? task.run()) != nil else { return }
         exit(0)
     }
 }

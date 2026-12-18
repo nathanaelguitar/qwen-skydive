@@ -140,10 +140,18 @@ enum Keychain {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: service,
                                    kSecAttrAccount as String: account]
-        SecItemDelete(base as CFDictionary)
-        guard !value.isEmpty else { return }
-        var add = base
-        add[kSecValueData as String] = Data(value.utf8)
-        SecItemAdd(add as CFDictionary, nil)
+        guard !value.isEmpty else { SecItemDelete(base as CFDictionary); return }
+        let data = Data(value.utf8)
+        // Update in place so a failed write never destroys the saved key.
+        let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = base
+            add[kSecValueData as String] = data
+            if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
+                FileHandle.standardError.write(Data("skydive: could not save the API key to the Keychain.\n".utf8))
+            }
+        } else if status != errSecSuccess {
+            FileHandle.standardError.write(Data("skydive: could not update the API key in the Keychain.\n".utf8))
+        }
     }
 }
