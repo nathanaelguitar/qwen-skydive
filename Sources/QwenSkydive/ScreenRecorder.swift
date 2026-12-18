@@ -344,8 +344,8 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid else { return fallback }
         let age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), pts))
-        guard age.isFinite, age >= 0, age < 5 else { return fallback }
-        return fallback.addingTimeInterval(-age)
+        guard age.isFinite, age >= 0 else { return fallback }
+        return fallback.addingTimeInterval(-age)   // a delayed frame keeps its true (old) time
     }
 
     private static func frameStatus(of sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
@@ -362,7 +362,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         // suspended or stopped samples say nothing about what is on screen.
         let status = Self.frameStatus(of: sampleBuffer)
         if status == .idle {
-            stateLock.withLock { streamSignalDate = Date(); screenUnavailable = false }
+            // An idle notice does not bring back a screen that was unavailable: only a
+            // real frame (new pixels) does, so pre-suspension pixels are never reused.
+            stateLock.withLock { streamSignalDate = Date() }
         } else if let status, status == .blank || status == .suspended || status == .stopped {
             // The screen is not being delivered (locked, asleep, stopped): what is in
             // the ring is stale until a real or idle frame arrives again.
