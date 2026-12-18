@@ -627,6 +627,7 @@ final class AgentLoop {
     private var verifyGeneration = 0
     /// Capture restarts after a long silence: bounded per session.
     private var restartingCapture = false
+    private var restartTask: Task<Void, Never>?
     private var capturePlanInvalid = false
     private var captureRestarts = 0
     /// Consecutive plans refused because the screen changed under them.
@@ -683,13 +684,27 @@ final class AgentLoop {
         restartingCapture = true
         capturePlanInvalid = true
         client.injectUserText("(Screen capture was restarted, so your remaining actions were not run. Plan again from the new screen.)")
-        Task { @MainActor in
+        let restartedAt = Date()
+        restartTask = Task { @MainActor in
             await recorder.stop()
-            do { try await recorder.start() } catch {
+            var failed = false
+            do { try await recorder.start() } catch { failed = true }
+            restartingCapture = false
+            // The session may have ended meanwhile: its teardown waits for this task and then
+            // stops capture, so a late start can never leave the screen being recorded.
+            guard running, !interrupted else { return }
+            if failed {
                 stopReason = "I can’t see your screen any more, so I stopped. Check Screen Recording, then try again."
                 interrupt()
+                return
             }
-            restartingCapture = false
+            // A restart that brings a frame back means capture was healthy (a static screen):
+            // it must not count towards the limit.
+            for _ in 0..<30 where running && !interrupted {
+                let seen = [recorder.latestFrameDate, recorder.latestStreamSignalDate].compactMap { $0 }.max()
+                if let seen, seen >= restartedAt { captureRestarts = 0; return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
         }
         return true
     }
@@ -1252,7 +1267,13 @@ final class AgentLoop {
         currentRequest = nil
         currentActions = nil
         sessionTask = nil
-        recorderStop = Task { [recorder] in await recorder.stop() }
+        let pendingRestart = restartTask
+        restartTask = nil
+        restartingCapture = false
+        recorderStop = Task { [recorder] in
+            await pendingRestart?.value   // a restart still in flight must finish before the final stop
+            await recorder.stop()
+        }
         // Drop the conversation, and the screen clips in it, while idle.
         client = BasaltClient(config: config)
         // Stopping must also stop listening, or the next spoken phrase would
