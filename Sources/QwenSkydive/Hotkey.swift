@@ -58,11 +58,23 @@ final class HotkeyMonitor {
             let swallow = MainActor.assumeIsolated { monitor.handle(type: type, event: event) }
             return swallow ? nil : Unmanaged.passUnretained(event)
         }
-        let options: CGEventTapOptions = AXIsProcessTrusted() ? .defaultTap : .listenOnly
-        guard let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
-                                              options: options, eventsOfInterest: CGEventMask(mask),
-                                              callback: callback,
-                                              userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        // Prefer an active tap (can swallow ⌘Space); fall back to listen-only.
+        var options: CGEventTapOptions = .defaultTap
+        var made: CFMachPort?
+        if AXIsProcessTrusted() {
+            made = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                     options: .defaultTap, eventsOfInterest: CGEventMask(mask),
+                                     callback: callback,
+                                     userInfo: Unmanaged.passUnretained(self).toOpaque())
+        }
+        if made == nil {
+            options = .listenOnly
+            made = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                     options: .listenOnly, eventsOfInterest: CGEventMask(mask),
+                                     callback: callback,
+                                     userInfo: Unmanaged.passUnretained(self).toOpaque())
+        }
+        guard let created = made else { return false }
         tap = created
         installedActive = (options == .defaultTap)
         source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)

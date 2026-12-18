@@ -60,9 +60,16 @@ final class Settings {
         get { defaults.bool(forKey: "setupDone") }
         set { defaults.set(newValue, forKey: "setupDone") }
     }
+    private var keyCache: String?
+    /// The current key. Held in memory the moment it changes, so a task started
+    /// right after an edit never sends the old key to the new server.
     var apiKey: String {
-        get { Keychain.read("apiKey") ?? "" }
-        set { Keychain.write("apiKey", newValue); post() }
+        get { keyCache ?? Keychain.read("apiKey") ?? "" }
+        set { keyCache = newValue; post() }
+    }
+    /// Writes the current key to the Keychain (debounced by the caller).
+    func persistAPIKey() {
+        if let keyCache { Keychain.write("apiKey", keyCache) }
     }
 
     var launchAtLogin: Bool {

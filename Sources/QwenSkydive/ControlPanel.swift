@@ -210,7 +210,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     /// Stops being the key window while staying on screen, so keystrokes the
     /// agent types go to the app it is driving and not into this field.
-    private func releaseFocus() {
+    var isMicOn: Bool { micOn }
+
+    func releaseFocus() {
         panel.makeFirstResponder(nil)
         panel.orderOut(nil)
         panel.orderFrontRegardless()
@@ -222,9 +224,16 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     func setRunning(_ running: Bool) {
         isRunning = running
-        view.stopButton.isHidden = !running
+        // While the agent can click, the panel must not catch its clicks (it
+        // is invisible to the model): let every mouse event through and stop
+        // with Esc twice, the shortcut, the menu bar, or by moving the mouse.
+        let passThrough = running && live
+        panel.ignoresMouseEvents = passThrough
+        view.stopButton.isHidden = !running || passThrough
         view.closeButton.isHidden = running
-        view.setPlaceholder(running ? "Type to steer" : "Talk or type")
+        if running { releaseFocus() }
+        view.setPlaceholder(passThrough ? "Working… Esc twice to stop"
+                                        : (running ? "Type to steer" : "Talk or type"))
         view.setLive(live)
         if running { view.setAccent(.systemCyan) } else { view.setIdle() }
     }
@@ -239,7 +248,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     /// Mirrors the agent's state: dot color and the placeholder line.
     func setStatus(_ status: String) {
         switch status {
-        case "acting": view.setAccent(.systemCyan); view.setPlaceholder("Working… type to steer")
+        case "acting":
+            view.setAccent(.systemCyan)
+            view.setPlaceholder(live ? "Working… Esc twice to stop" : "Working… type to steer")
         case "done": view.setAccent(.systemGreen); view.setPlaceholder("Done")
         case "need_input": view.setAccent(.systemOrange); view.setPlaceholder("Needs your input")
         case "paused": view.setAccent(.systemYellow); view.setPlaceholder("Paused — you have control")

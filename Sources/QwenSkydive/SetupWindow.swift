@@ -11,13 +11,15 @@ final class SetupModel {
     var model: String { didSet { Settings.shared.model = model } }
     var apiKey: String {
         didSet {
-            // Write to the Keychain once typing pauses, not on every keystroke.
+            // The in-memory key updates at once; only the Keychain write waits
+            // for typing to pause.
+            Settings.shared.apiKey = apiKey
+            connection = .unknown
             keyWrite?.cancel()
-            keyWrite = Task { [apiKey] in
+            keyWrite = Task {
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 guard !Task.isCancelled else { return }
-                Settings.shared.apiKey = apiKey
-                connection = .unknown
+                Settings.shared.persistAPIKey()
             }
         }
     }
@@ -285,6 +287,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+        Settings.shared.persistAPIKey()
         Settings.shared.setupDone = true
         NSApp.setActivationPolicy(.accessory)
         onClose()

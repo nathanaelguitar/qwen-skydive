@@ -24,6 +24,7 @@ func parseCLI() -> CLIOptions {
     var reasoning = ReasoningEffort.none
     var live = false
     var voice = false
+    var overridesGiven = false
 
     let args = Array(CommandLine.arguments.dropFirst())
     var i = 0
@@ -48,6 +49,7 @@ func parseCLI() -> CLIOptions {
             }
             return v
         }
+        if ["--endpoint", "--model", "--api-key", "--fps", "--reasoning", "--live"].contains(arg) { overridesGiven = true }
         switch arg {
         case "--goal":
             goal = requiredValue("--goal")
@@ -96,6 +98,11 @@ func parseCLI() -> CLIOptions {
         }
     }
 
+    if goal.isEmpty && overridesGiven {
+        FileHandle.standardError.write(Data(
+            "skydive: --endpoint, --model, --api-key, --fps, --reasoning and --live only apply with --goal. In app mode set them in Settings.\n".utf8))
+        exit(2)
+    }
     guard (3.0...4.0).contains(fps) else {
         FileHandle.standardError.write(Data("skydive: --fps must be 3...4 (got \(fps))\n".utf8))
         exit(2)
@@ -248,6 +255,10 @@ final class AgentLoop {
             // The previous session's capture must be fully stopped first.
             await recorderStop?.value
             recorderStop = nil
+            if interrupted {
+                conclude(status: 0, hudStatus: "done", message: "Stopped.")
+                return
+            }
             if let problem = Settings.shared.endpointProblem {
                 conclude(status: 1, hudStatus: "need_input", message: problem)
                 return
@@ -256,10 +267,18 @@ final class AgentLoop {
             config = Settings.shared.makeConfig(goal: currentGoal)
             client = BasaltClient(config: config)
             executor = ActionExecutor(config: config)
-        installConfirmHandler()
+            installConfirmHandler()
+            // Permissions can change during the wait above; live control needs
+            // both Accessibility and the working Esc-twice stop.
+            if config.live && (!AXIsProcessTrusted() || !killSwitchOn) {
+                conclude(status: 1, hudStatus: "need_input",
+                         message: "I can’t act until Accessibility and Input Monitoring are allowed.")
+                return
+            }
+        } else {
+            running = true
+            interrupted = false
         }
-        running = true
-        interrupted = false
         failedRequests = 0
         executor.rearm()
         lastStatus = "acting"
@@ -284,6 +303,9 @@ final class AgentLoop {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 continue
             }
+            // Read before capturing: a takeover while the clip is being
+            // encoded must invalidate that clip.
+            let epoch = planEpoch
             guard recorder.consumeTrigger() else {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
@@ -300,8 +322,8 @@ final class AgentLoop {
             // nothing to cancel yet; without this check the loop would send a
             // fresh request and wait on it.
             if interrupted { break }
+            if epoch != planEpoch || Date() < pausedUntil { continue }
 
-            let epoch = planEpoch
             let request = Task<AgentResponse, Error> {
                 try await client.send(videoBase64: clip.base64EncodedString()) { seconds, tokens in
                     Task { @MainActor in
@@ -517,12 +539,18 @@ final class AgentLoop {
             return
         }
         currentGoal = text
+        // Set up front so a Stop pressed while the session is still starting
+        // is kept, not wiped by the session's own initialisation.
         running = true
+        interrupted = false
+        panel?.setLive(Settings.shared.live)
         panel?.setRunning(true)
         sessionTask = Task { await runSession() }
     }
 
     private func heard(_ phrase: String) {
+        // A phrase finished after the mic was switched off must be ignored.
+        if panelMode, panel?.isMicOn != true { return }
         if panelMode { submit(phrase) } else { injectSteering(phrase) }
     }
 
@@ -537,6 +565,14 @@ final class AgentLoop {
             let isMove = event.type == .mouseMoved
             Task { @MainActor in self?.userTookOver(isMove: isMove) }
         }) { eventMonitors.append(monitor) }
+        // Global monitors never see events aimed at this app's own windows.
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            if !SyntheticEvent.isOurs(event.cgEvent) {
+                let isMove = event.type == .mouseMoved
+                Task { @MainActor in self?.userTookOver(isMove: isMove) }
+            }
+            return event
+        }) { eventMonitors.append(local) }
     }
 
     private func userTookOver(isMove: Bool) {
@@ -560,6 +596,11 @@ final class AgentLoop {
 
     /// Kill switch: cancels the in-flight request and flushes queued actions.
     func interrupt() {
+        if panelMode && !running {
+            voice?.stop()
+            panel?.setMic(false)
+            return
+        }
         guard running, !interrupted else { return }
         interrupted = true
         currentRequest?.cancel()

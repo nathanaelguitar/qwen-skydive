@@ -173,6 +173,8 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var lastSendDate = Date.distantPast
     /// Last frame seen, kept so a static screen can still produce a clip.
     private var lastTargetBuffer: CVPixelBuffer?
+    /// Only true between start() and stop(); samples outside that are dropped.
+    private var accepting = false
 
     public enum RecorderError: Error, CustomStringConvertible {
         case noDisplay
@@ -214,6 +216,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         stateLock.lock()
         lastTargetBuffer = nil
         previousLuma = nil
+        accepting = false
         significantSinceLastSend = false
         lastSendDate = Date.distantPast
         stateLock.unlock()
@@ -268,11 +271,13 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
         try await newStream.startCapture()
         stream = newStream
+        stateLock.withLock { accepting = true }
     }
 
     public func stop() async {
         guard let stream else { return }
         self.stream = nil
+        stateLock.withLock { accepting = false }
         try? await stream.stopCapture()
         resetCaptureState()
     }
@@ -281,18 +286,21 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
+        stateLock.lock(); let open = accepting; stateLock.unlock()
+        guard open else { return }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
         // a settled screen still has a clip to send.
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let target = downsampledBuffer(from: pixelBuffer)
         else {
-            if let last = lastTargetBuffer { ring.append(.init(buffer: last, at: Date())) }
+            stateLock.lock(); let last = lastTargetBuffer; stateLock.unlock()
+            if let last { ring.append(.init(buffer: last, at: Date())) }
             return
         }
         let now = Date()
         if let grid = lumaOf(target) { updateDelta(with: grid) }
-        lastTargetBuffer = target
+        stateLock.lock(); lastTargetBuffer = target; stateLock.unlock()
         ring.append(.init(buffer: target, at: now))
     }
 
@@ -340,8 +348,11 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// significant change when the mean absolute difference exceeds the
     /// threshold. Runs on the capture queue only.
     private func updateDelta(with grid: [UInt8]) {
-        defer { previousLuma = grid }
-        guard let previous = previousLuma, previous.count == grid.count else { return }
+        stateLock.lock()
+        let previous = previousLuma
+        previousLuma = grid
+        stateLock.unlock()
+        guard let previous, previous.count == grid.count else { return }
         var total = 0
         for index in 0..<grid.count {
             total += abs(Int(grid[index]) - Int(previous[index]))

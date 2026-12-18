@@ -63,6 +63,7 @@ public final class VoiceInputManager {
 
     public func stop() {
         wantsListening = false
+        session += 1   // late recognition results from before the stop are dropped
         task?.cancel()
         task = nil
         request = nil
@@ -85,7 +86,8 @@ public final class VoiceInputManager {
                     self.report("skydive: microphone permission denied — voice steering off.")
                     return
                 }
-                guard let recognizer = self.recognizer else { return }
+                // The mic may have been switched off while the permission prompt was up.
+                guard self.wantsListening, let recognizer = self.recognizer else { return }
                 self.runRecognition(with: recognizer)
             }
         }
