@@ -259,6 +259,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         activeStream = nil
         realFrameDate = nil
         streamSignalDate = nil
+        screenUnavailable = false
         significantSinceLastSend = false
         lastSendDate = Date.distantPast
         stateLock.unlock()
@@ -339,6 +340,14 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     // MARK: SCStream delegate / output
 
+    private static func captureDate(of sampleBuffer: CMSampleBuffer, fallback: Date) -> Date {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid else { return fallback }
+        let age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), pts))
+        guard age.isFinite, age >= 0, age < 5 else { return fallback }
+        return fallback.addingTimeInterval(-age)
+    }
+
     private static func frameStatus(of sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int else { return nil }
@@ -351,8 +360,13 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         guard current === stream else { return }
         // Only an explicit "idle" status proves the screen is unchanged: blank,
         // suspended or stopped samples say nothing about what is on screen.
-        if Self.frameStatus(of: sampleBuffer) == .idle {
-            stateLock.withLock { streamSignalDate = Date() }
+        let status = Self.frameStatus(of: sampleBuffer)
+        if status == .idle {
+            stateLock.withLock { streamSignalDate = Date(); screenUnavailable = false }
+        } else if let status, status == .blank || status == .suspended || status == .stopped {
+            // The screen is not being delivered (locked, asleep, stopped): what is in
+            // the ring is stale until a real or idle frame arrives again.
+            stateLock.withLock { screenUnavailable = true }
         }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
@@ -365,8 +379,11 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
             return
         }
         let now = Date()
+        // When the pixels were captured, not when this callback finished: a frame
+        // that was queued before an app switch must not look newer than the switch.
+        let capturedAt = Self.captureDate(of: sampleBuffer, fallback: now)
         if let grid = lumaOf(target) { updateDelta(with: grid) }
-        stateLock.lock(); lastTargetBuffer = target; realFrameDate = now; stateLock.unlock()
+        stateLock.lock(); lastTargetBuffer = target; realFrameDate = capturedAt; screenUnavailable = false; stateLock.unlock()
         ring.append(.init(buffer: target, at: now))
     }
 
@@ -468,7 +485,8 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Last time ScreenCaptureKit delivered anything (new pixels or an "unchanged" notice).
     private var streamSignalDate: Date?
     public var latestStreamSignalDate: Date? { stateLock.withLock { streamSignalDate } }
-    public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil } }
+    public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil && !screenUnavailable } }
+    private var screenUnavailable = false
 
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())

@@ -615,6 +615,12 @@ final class AgentLoop {
     /// captured, and the same app is still in front.
     private func liveActionBlocked() -> Bool {
         if killSwitchLost() { return true }
+        // The user may have grabbed the mouse or a modifier since the loop last looked;
+        // the takeover monitor cancels asynchronously, so check directly too.
+        if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
+            client.injectUserText("(The user took control of the Mac. Ignore your last plan and plan again from the new screen.)")
+            return true
+        }
         if config.live && !recorder.isCaptureAlive {
             stopReason = "Screen capture stopped, so I stopped. Check Screen Recording, then try again."
             interrupt()
