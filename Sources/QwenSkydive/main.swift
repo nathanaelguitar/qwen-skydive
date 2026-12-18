@@ -664,13 +664,13 @@ final class AgentLoop {
     }
 
     private func installConfirmHandler() {
-        executor.mayContinue = { [weak self] index, afterConfirm in
+        executor.mayContinue = { [weak self] followsOwnInput, afterConfirm in
             await MainActor.run {
                 guard let self, !self.liveActionBlocked() else { return false }
                 // Later actions follow the agent's own earlier ones, which change the screen
                 // on purpose: re-baseline there. The first action (and the check after a
                 // countdown) must still match the screen the plan was made from.
-                if index > 0 && !afterConfirm { self.plannedChanges = self.recorder.significantChangeCount }
+                if followsOwnInput && !afterConfirm { self.plannedChanges = self.recorder.significantChangeCount }
                 return true
             }
         }
