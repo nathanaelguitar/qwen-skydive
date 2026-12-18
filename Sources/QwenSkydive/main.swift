@@ -931,6 +931,7 @@ final class AgentLoop {
         if Settings.shared.live != observedLive {
             observedLive = Settings.shared.live
             panel?.setLive(observedLive)
+            panel?.restoreDraft(text)   // the field was emptied on submit: give the task back
             present(status: "need_input", points: [], telemetry: "",
                     message: observedLive ? "Live mode was turned on elsewhere. Press Return again to let me act."
                                           : "Live mode was turned off elsewhere. Press Return again to run in preview.",
