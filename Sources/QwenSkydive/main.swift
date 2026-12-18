@@ -1,4 +1,5 @@
 import AppKit
+import Speech
 import Foundation
 
 // MARK: - CLI
@@ -212,7 +213,21 @@ final class AgentLoop {
             let voice = VoiceInputManager { [weak self] phrase, token in
                 Task { @MainActor in self?.heard(phrase, token: token) }
             }
-            voice.onFailure = { [weak self] in self?.panel?.setMic(false) }
+            voice.onFailure = { [weak self] in
+                guard let self else { return }
+                self.panel?.setMic(false)
+                // Speech Recognition is a separate permission from the microphone:
+                // if it was denied, say so and open the right pane.
+                let speech = SFSpeechRecognizer.authorizationStatus()
+                if speech == .denied || speech == .restricted {
+                    self.present(status: "need_input", points: [], telemetry: "",
+                                 message: "Allow Speech Recognition for Qwen Skydive in System Settings → Privacy & Security, then try the mic again.",
+                                 seconds: 8)
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
             self.voice = voice
         }
     }
@@ -491,6 +506,7 @@ final class AgentLoop {
     /// Bumped whenever the user takes over; a reply planned before that is dropped.
     private var planEpoch = 0
     private var menuTracking = false
+    private var observedLive = Settings.shared.live
     /// False from submit until the new session's conversation is seeded.
     private var sessionReady = false
     private var pendingSteering: [String] = []
@@ -512,9 +528,12 @@ final class AgentLoop {
     /// A three-second heads-up before a send/delete/buy/post. Esc twice, the
     /// stop button, the shortcut, or touching the mouse cancels it.
     private func confirmCountdown(_ reason: String) async -> Bool {
+        // The model's text is bounded and flattened so the timer and the way to
+        // cancel are always visible after it.
+        let clean = String(reason.replacingOccurrences(of: "\n", with: " ").prefix(70))
         for remaining in stride(from: 3, through: 1, by: -1) {
             present(status: "need_input", points: [], telemetry: "",
-                    message: "About to \(reason.prefix(1).lowercased() + reason.dropFirst()) in \(remaining)… move the mouse or press Esc twice to cancel.",
+                    message: "About to \(clean.prefix(1).lowercased() + clean.dropFirst()) in \(remaining)… move the mouse or press Esc twice to cancel.",
                     seconds: 1.3)
             for _ in 0..<4 {
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -648,6 +667,13 @@ final class AgentLoop {
                     self.stopReason = "The server settings changed, so I stopped. Start the task again."
                     self.interrupt()
                 }
+                // Switching preview/live while the mic is listening idle would let a
+                // phrase spoken under the old mode start a task under the new one.
+                if !self.running && Settings.shared.live != self.observedLive {
+                    self.voice?.stop()
+                    self.panel?.setMic(false)
+                }
+                self.observedLive = Settings.shared.live
                 self.panel?.setLive(self.running ? self.config.live : Settings.shared.live)
             }
         }

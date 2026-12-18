@@ -238,7 +238,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     }
 
     func toggle() {
-        isVisible ? hide() : show()
+        // Visible but not focused (after launch or a task): the shortcut should
+        // focus it, not hide it.
+        if isVisible && panel.isKeyWindow { hide() } else { show() }
     }
 
     func setRunning(_ running: Bool) {
