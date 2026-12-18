@@ -6,6 +6,10 @@ It runs on Qwen4-35B-A3B served by [Basalt](https://github.com/jesdga95/basalt) 
 
 Pure Swift 6. One executable target. Apple frameworks only, no third-party dependencies.
 
+> **Coming to [CanopyChat](https://canopychat.app).** qwen-skydive is headed into CanopyChat, so you
+> will be able to hand your Mac a task from the same app you already chat in. Follow along and get
+> early access at **[canopychat.app](https://canopychat.app)**.
+
 ## Why video clips instead of a screenshot loop
 
 The usual desktop agent takes a screenshot, sends it, waits, screenshots again. Every turn pays a
@@ -172,6 +176,13 @@ works on a machine.
 - macOS 15 or newer, Swift 6 toolchain.
 - A reachable Basalt server with Qwen4's vision path enabled. The default endpoint assumes the
   Spark on your tailnet; override with `--endpoint` or `BASALT_ENDPOINT` for anything else.
+
+## Part of CanopyChat
+
+qwen-skydive is open source (Apache-2.0) and stands on its own, and we are adding it to
+[CanopyChat](https://canopychat.app). CanopyChat is where the rest of the story lives: chat, agents
+and tools in one app. If you want qwen-skydive without running your own server, or alongside
+everything else CanopyChat does, start at **[canopychat.app](https://canopychat.app)**.
 
 ## License
 
