@@ -7,6 +7,89 @@ import Foundation
 /// no screen permission and no server, so it can verify the clip pipeline on
 /// a machine where the Spark is unreachable.
 enum SelfTest {
+    /// Pure state-machine checks for the permission onboarding policy. Needs
+    /// no TCC interaction, no window and no server.
+    static func runPermissions() -> Int32 {
+        var failures: [String] = []
+        var checks = 0
+
+        func check(_ condition: Bool, _ message: String) {
+            checks += 1
+            if !condition { failures.append(message) }
+        }
+
+        let none = PermissionSnapshot()
+        let all = PermissionSnapshot(screenRecording: .granted,
+                                     accessibility: .granted,
+                                     inputMonitoring: .granted,
+                                     microphone: .granted,
+                                     speechRecognition: .granted)
+        let preview = OnboardingConstraints(live: false, voice: false)
+        let live = OnboardingConstraints(live: true, voice: false)
+        let voice = OnboardingConstraints(live: false, voice: true)
+
+        // Dry run with Screen Recording on is ready immediately.
+        var e = OnboardingPolicy.evaluate(launch: all, current: all, constraints: preview)
+        check(!e.needsWindow, "granted dry-run should not need a window")
+        check(e.required == [.screenRecording], "dry-run only requires Screen Recording")
+
+        // Dry run with nothing granted lists exactly Screen Recording.
+        e = OnboardingPolicy.evaluate(launch: none, current: none, constraints: preview)
+        check(e.needsWindow, "missing Screen Recording should need a window")
+        check(e.missingRequired == [.screenRecording], "dry-run missing should be [Screen Recording]")
+        check(e.voiceRequirements.isEmpty, "dry-run should not ask for voice")
+
+        // Live adds Accessibility and Input Monitoring.
+        e = OnboardingPolicy.evaluate(launch: none, current: none, constraints: live)
+        check(e.required == [.screenRecording, .accessibility, .inputMonitoring],
+              "live should require screen, accessibility and input monitoring")
+
+        // Missing just Input Monitoring still blocks live.
+        let livePartial = PermissionSnapshot(screenRecording: .granted,
+                                             accessibility: .granted,
+                                             inputMonitoring: .denied)
+        e = OnboardingPolicy.evaluate(launch: livePartial, current: livePartial, constraints: live)
+        check(e.missingRequired == [.inputMonitoring], "live should still need Input Monitoring")
+        check(e.needsWindow, "missing Input Monitoring should need a window")
+
+        // Screen Recording granted after launch requires a restart even when
+        // everything else is already granted.
+        e = OnboardingPolicy.evaluate(launch: none, current: all, constraints: preview)
+        check(e.screenGrantedAfterLaunch, "screen granted after launch should set restart flag")
+        check(e.needsWindow, "screen granted after launch should still need a restart")
+        check(e.hasAllRequired, "screen granted after launch still satisfies required")
+
+        // Voice asked but missing: window stays up until granted or skipped.
+        var snap = PermissionSnapshot(screenRecording: .granted)
+        e = OnboardingPolicy.evaluate(launch: snap, current: snap, constraints: voice)
+        check(e.missingVoice == [.microphone, .speechRecognition], "voice missing should list mic and speech")
+        check(e.needsWindow, "missing voice should keep the window open")
+        check(e.hasAllRequired, "voice is optional for the required set")
+
+        // Voice granted: ready, no window.
+        e = OnboardingPolicy.evaluate(launch: all, current: all, constraints: voice)
+        check(!e.needsWindow && e.voiceReady, "granted voice should be ready")
+        check(e.voiceRequirements == [.microphone, .speechRecognition], "voice requirements order")
+
+        // Voice off ignores microphone and speech entirely.
+        snap = PermissionSnapshot(screenRecording: .granted, microphone: .denied, speechRecognition: .restricted)
+        e = OnboardingPolicy.evaluate(launch: snap, current: snap, constraints: preview)
+        check(!e.needsWindow && e.voiceRequirements.isEmpty, "voice off should ignore mic/speech")
+
+        // Restricted and denied both count as missing.
+        snap = PermissionSnapshot(screenRecording: .restricted)
+        e = OnboardingPolicy.evaluate(launch: snap, current: snap, constraints: preview)
+        check(e.missingRequired == [.screenRecording], "restricted should count as missing")
+
+        print("selftest: permissions \(checks - failures.count)/\(checks) checks passed")
+        if failures.isEmpty {
+            print("selftest: OK — permission onboarding policy")
+            return 0
+        }
+        for failure in failures { print("selftest: FAIL — \(failure)") }
+        return 1
+    }
+
     static func run() async -> Int32 {
         let width = 1280, height = 720, fps = 4.0
         var failures: [String] = []

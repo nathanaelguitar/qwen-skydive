@@ -12,6 +12,7 @@ struct CLIOptions {
     var reasoning: ReasoningEffort
     var live: Bool
     var voice: Bool
+    var permissionsOnly: Bool
 }
 
 func parseCLI() -> CLIOptions {
@@ -24,6 +25,7 @@ func parseCLI() -> CLIOptions {
     var reasoning = ReasoningEffort.none
     var live = false
     var voice = false
+    var permissionsOnly = false
 
     let args = Array(CommandLine.arguments.dropFirst())
     var i = 0
@@ -86,6 +88,8 @@ func parseCLI() -> CLIOptions {
             live = true
         case "--voice":
             voice = true
+        case "--permissions":
+            permissionsOnly = true
         case "--help", "-h":
             printUsage()
             exit(0)
@@ -96,7 +100,7 @@ func parseCLI() -> CLIOptions {
         }
     }
 
-    guard !goal.isEmpty else {
+    guard !goal.isEmpty || permissionsOnly else {
         FileHandle.standardError.write(Data("skydive: --goal is required\n".utf8))
         printUsage()
         exit(2)
@@ -106,7 +110,8 @@ func parseCLI() -> CLIOptions {
         exit(2)
     }
     return CLIOptions(goal: goal, endpoint: endpoint, apiKey: apiKey, model: model,
-                      fps: fps, reasoning: reasoning, live: live, voice: voice)
+                      fps: fps, reasoning: reasoning, live: live, voice: voice,
+                      permissionsOnly: permissionsOnly)
 }
 
 func printUsage() {
@@ -114,8 +119,9 @@ func printUsage() {
     qwen-skydive — native macOS GUI agent driven by Qwen4-35B-A3B on Basalt.
 
     usage: qwen-skydive --goal "<task>" [options]
+           qwen-skydive --permissions [--live] [--voice]
 
-      --goal <text>        the task to pursue (required)
+      --goal <text>        the task to pursue (required unless --permissions)
       --endpoint <url>     Basalt chat-completions URL
                            (env BASALT_ENDPOINT, default http://100.80.87.25:8081/v1/chat/completions)
       --model <name>       served model name (default \(Config.defaultModel))
@@ -124,7 +130,13 @@ func printUsage() {
       --reasoning <none|low> reasoning effort (default none)
       --live               actually fire CGEvents (default is dry-run)
       --voice              enable voice steering interrupts (asks for mic + speech)
+      --permissions        open the permission setup window and exit when it is done
       -h, --help           this help
+
+    Permissions: a first run opens a setup window for the permissions the
+    selected mode needs and continues once they are granted. Screen Recording
+    is always required; --live adds Accessibility and Input Monitoring;
+    --voice adds Microphone and Speech Recognition.
 
     Kill switch: press Esc twice within 0.4 s anywhere to cancel in-flight
     work and stop the run.
@@ -351,19 +363,30 @@ setlinebuf(stdout)
 if CommandLine.arguments.contains("--selftest") {
     exit(await SelfTest.run())
 }
+if CommandLine.arguments.contains("--selftest-permissions") {
+    exit(SelfTest.runPermissions())
+}
 
 let options = parseCLI()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
-do {
-    let loop = try AgentLoop(options: options)
-    Task { @MainActor in
-        await loop.run()
+Task { @MainActor in
+    switch await PermissionGate.prepare(options: options, app: app) {
+    case .exit(let status):
+        exit(status)
+    case .proceed(let updated):
+        if updated.permissionsOnly {
+            exit(0)
+        }
+        do {
+            let loop = try AgentLoop(options: updated)
+            await loop.run()
+        } catch {
+            FileHandle.standardError.write(Data("skydive: startup failed — \(error)\n".utf8))
+            exit(1)
+        }
     }
-    app.run()
-} catch {
-    FileHandle.standardError.write(Data("skydive: startup failed — \(error)\n".utf8))
-    exit(1)
 }
+app.run()

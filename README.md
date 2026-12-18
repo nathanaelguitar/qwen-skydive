@@ -59,13 +59,25 @@ swift run qwen-skydive --live --goal "Open the settings window and turn on dark 
 
 ## Permissions
 
-Grant these once, in **System Settings → Privacy & Security**:
+On first run, qwen-skydive opens a setup window listing the permissions the selected mode needs.
+It asks macOS for them one at a time, rechecks them live, and continues on its own once they are
+granted. Because macOS only applies a new Screen Recording grant to a fresh process, the app
+relaunches itself with the same arguments after that permission is turned on. If `--voice` was
+passed and Microphone or Speech Recognition is still missing, the window offers **Continue
+without voice** and restarts without `--voice`.
 
-- **Screen Recording**, for the `SCStream` capture. Without it the app captures nothing.
-- **Input Monitoring** (or **Accessibility**), for the global double-Esc tap. Without it the kill
-  switch reports itself inactive, a dry run continues, and `--live` refuses to start.
-- **Accessibility** is also what lets a live run post synthetic mouse and keyboard events.
-- **Microphone** and **Speech Recognition**, only if you pass `--voice`.
+- **Screen Recording** is always required, even for a dry run — without it there is no frame to
+  send to the model.
+- `--live` also requires **Accessibility** (to post mouse and keyboard events) and **Input
+  Monitoring** (to install the double-Esc kill switch). Live mode still refuses to start if the
+  kill-switch tap cannot actually be installed.
+- `--voice` also asks for **Microphone** and **Speech Recognition**; skipping voice is one click.
+
+To check the permission state for a mode without starting a task:
+
+```sh
+qwen-skydive --permissions [--live] [--voice]
+```
 
 The binary embeds an `Info.plist` with the microphone and speech usage strings, so macOS can put
 those prompts on screen instead of aborting the process.
@@ -84,7 +96,9 @@ qwen-skydive --goal "<task>" [options]
   --reasoning <none|low> reasoning effort (default none)
   --live                actually fire CGEvents (default is dry-run)
   --voice               enable voice steering interrupts
+  --permissions         open the permission setup window and exit when it is done
   --selftest            check the clip encoder without screen or network access
+  --selftest-permissions check the onboarding policy state machine
 ```
 
 ## Verifying the build
@@ -92,12 +106,15 @@ qwen-skydive --goal "<task>" [options]
 ```sh
 swift build
 swift run qwen-skydive --selftest
+swift run qwen-skydive --selftest-permissions
 ```
 
 `--selftest` drives the shipped encoder with five synthetic frames and inspects the resulting MP4:
 it checks the byte count, a 1.25 s duration for five frames at 4 fps, and a 1280×720 video track.
 It needs no screen permission and no server, so it is the fastest way to confirm the clip pipeline
-works on a machine.
+works on a machine. `--selftest-permissions` runs the pure onboarding-policy checks (required vs.
+optional permissions, live mode, voice skipping, and the post-grant restart rule) with no TCC
+interaction and no window.
 
 ## How a turn works
 
@@ -125,8 +142,10 @@ works on a machine.
 | `OverlayHUD.swift` | Click-through transparent HUD with reticles and telemetry |
 | `InterruptMonitor.swift` | Global double-Esc kill switch |
 | `VoiceInputManager.swift` | On-device `SFSpeechRecognizer` voice steering |
+| `Permissions.swift` | Permission model, onboarding policy, live TCC checks, relaunch helper |
+| `OnboardingWindow.swift` | First-run permission window and the pre-run permission gate |
 | `SystemPrompt.swift` | System prompt tuned for `point_2d` grounding and batched actions |
-| `SelfTest.swift` | `--selftest`: encodes synthetic frames and validates the resulting clip |
+| `SelfTest.swift` | `--selftest` / `--selftest-permissions`: clip and policy checks |
 | `Resources/Info.plist` | Embedded privacy usage strings and bundle metadata |
 
 ## Requirements
