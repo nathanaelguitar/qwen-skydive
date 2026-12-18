@@ -61,6 +61,8 @@ final class DragHelper {
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isOpaque = false
+        // The card must stay up when System Settings becomes the active app.
+        panel.hidesOnDeactivate = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.level = .floating

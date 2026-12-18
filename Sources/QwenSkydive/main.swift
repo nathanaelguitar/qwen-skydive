@@ -545,7 +545,7 @@ final class AgentLoop {
                 guard let self, let panel = self.panel else { return }
                 // The model saw the old primary display; actions would land on
                 // a different one. End a live run instead of guessing.
-                if self.running && self.config.live {
+                if self.running {
                     self.stopReason = "The main display changed, so I stopped. Start the task again."
                     self.interrupt()
                 }
@@ -639,6 +639,14 @@ final class AgentLoop {
     /// Typed or spoken text from the panel: starts a session when idle,
     /// steers the running one otherwise.
     private func submit(_ text: String) {
+        let wasRunning = running
+        submitChecked(text)
+        // A task refused before it started (setup missing, Settings open…) must
+        // not leave the mic listening, or later chatter could start one.
+        if !wasRunning && !running { voice?.stop(); panel?.setMic(false) }
+    }
+
+    private func submitChecked(_ text: String) {
         if running { injectSteering(text); return }
         guard panelMode else { return }
         if let problem = Settings.shared.endpointProblem {

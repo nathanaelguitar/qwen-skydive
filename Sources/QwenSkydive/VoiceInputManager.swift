@@ -45,6 +45,8 @@ public final class VoiceInputManager {
             return
         }
         wantsListening = true
+        startGeneration += 1
+        let generation = startGeneration
         // The authorization handler does not run on the recognizer queue or
         // the main queue. Marking the closure `@Sendable` keeps it
         // non-isolated (no main-actor runtime check), and the explicit hop
@@ -55,14 +57,20 @@ public final class VoiceInputManager {
                     self.report("skydive: speech recognition not authorized (\(status.rawValue)) — voice steering off.")
                     return
                 }
-                guard let recognizer = self.recognizer else { return }
+                // Ignore a callback from an earlier on/off cycle of the mic.
+                guard generation == self.startGeneration, let recognizer = self.recognizer else { return }
                 self.beginListening(with: recognizer)
             }
         }
     }
 
+    /// Bumped on every start and stop so permission callbacks that belong to an
+    /// earlier on/off cycle cannot start a second recognition.
+    nonisolated(unsafe) private var startGeneration = 0
+
     public func stop() {
         wantsListening = false
+        startGeneration += 1
         session += 1   // late recognition results from before the stop are dropped
         task?.cancel()
         task = nil
@@ -84,6 +92,7 @@ public final class VoiceInputManager {
             report("skydive: speech recognizer unavailable — voice steering off.")
             return
         }
+        let generation = startGeneration
         AVAudioApplication.requestRecordPermission { @Sendable granted in
             Task { @MainActor in
                 guard granted else {
@@ -91,7 +100,8 @@ public final class VoiceInputManager {
                     return
                 }
                 // The mic may have been switched off while the permission prompt was up.
-                guard self.wantsListening, let recognizer = self.recognizer else { return }
+                guard generation == self.startGeneration, self.wantsListening, !self.isListening,
+                      let recognizer = self.recognizer else { return }
                 self.runRecognition(with: recognizer)
             }
         }
