@@ -906,6 +906,9 @@ final class AgentLoop {
         panel?.setMic(false)
         hud.clear()
         present(status: hudStatus, points: [], telemetry: "", message: message, seconds: 6)
+        // Text drafted as preview steering must not become a live task when the
+        // mode was switched during the run.
+        if config.live != Settings.shared.live { panel?.clearDraft() }
         panel?.setLive(Settings.shared.live)
         panel?.setRunning(false)
         panel?.setStatus(hudStatus)
@@ -950,8 +953,10 @@ if CommandLine.arguments.contains("--probe-server") {
         var seen = Set<String>()
         while i < args.count {
             if args[i] == "--probe-server" { i += 1; continue }
-            guard known.contains(args[i]), seen.insert(args[i]).inserted, args.indices.contains(i + 1) else {
-                FileHandle.standardError.write(Data("probe: unsupported or incomplete argument \(args[i]). Use --endpoint URL, --model NAME, --api-key KEY.\n".utf8))
+            guard known.contains(args[i]), seen.insert(args[i]).inserted,
+                  args.indices.contains(i + 1), !args[i + 1].hasPrefix("--") else {
+                // Never echo the offending argument: it may be a key.
+                FileHandle.standardError.write(Data("probe: unsupported, repeated or incomplete arguments. Use --endpoint URL, --model NAME, --api-key KEY.\n".utf8))
                 exit(2)
             }
             i += 2

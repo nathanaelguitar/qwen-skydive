@@ -139,6 +139,8 @@ final class Settings {
     /// Why the saved server address can't be used, or nil when it is fine.
     /// True while the address being edited holds a username/password.
     private(set) var addressHasCredentials = false
+    /// A reopened Settings window shows the saved address again: forget the rejected draft.
+    func resetRejectedAddress() { addressHasCredentials = false }
 
     var endpointProblem: String? {
         if addressHasCredentials {

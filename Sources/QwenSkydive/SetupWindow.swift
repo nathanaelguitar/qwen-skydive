@@ -71,6 +71,7 @@ final class SetupModel {
     var connection: ConnectionState = .unknown
 
     init() {
+        Settings.shared.resetRejectedAddress()
         let s = Settings.shared
         endpoint = s.endpoint
         model = s.model

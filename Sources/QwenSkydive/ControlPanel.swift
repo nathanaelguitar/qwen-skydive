@@ -231,6 +231,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     /// agent types go to the app it is driving and not into this field.
     var isMicOn: Bool { micOn }
 
+    /// Forgets text typed under the previous preview/live setting.
+    func clearDraft() { view.field.stringValue = "" }
+
     func releaseFocus() {
         panel.makeFirstResponder(nil)
         panel.orderOut(nil)
