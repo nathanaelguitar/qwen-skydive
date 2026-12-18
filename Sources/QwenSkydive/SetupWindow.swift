@@ -93,6 +93,11 @@ final class SetupModel {
             connection = .failed("That address isn’t a valid http(s) URL.")
             return
         }
+        if let typed = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
+           typed.user != nil || typed.password != nil {
+            connection = .failed("Remove the username and password from the address and use the API key field instead.")
+            return
+        }
         if let problem = Settings.shared.endpointProblem {
             connection = .failed(problem)
             return

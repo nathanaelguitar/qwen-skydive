@@ -41,7 +41,13 @@ final class Settings {
 
     var endpoint: String {
         get { defaults.string(forKey: "endpoint") ?? Config.defaultEndpoint.absoluteString }
-        set { defaults.set(newValue, forKey: "endpoint"); post() }
+        set {
+            // A username/password inside the address would be saved in plain
+            // preferences. Keys belong in the API key field (Keychain).
+            if let u = URL(string: newValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+               u.user != nil || u.password != nil { post(); return }
+            defaults.set(newValue, forKey: "endpoint"); post()
+        }
     }
     var model: String {
         get { defaults.string(forKey: "model") ?? Config.defaultModel }

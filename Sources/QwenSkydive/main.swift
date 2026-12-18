@@ -220,6 +220,9 @@ final class AgentLoop {
                 // if it was denied, say so and open the right pane.
                 let speech = SFSpeechRecognizer.authorizationStatus()
                 if speech == .denied || speech == .restricted {
+                    // Opening System Settings moves the foreground app: a running
+                    // plan was made for the previous one, so end the run first.
+                    if self.running { self.interrupt() }
                     self.present(status: "need_input", points: [], telemetry: "",
                                  message: "Allow Speech Recognition for Qwen Skydive in System Settings → Privacy & Security, then try the mic again.",
                                  seconds: 8)
@@ -880,6 +883,10 @@ final class AgentLoop {
     /// CLI runs exit; panel sessions go back to idle and keep the app alive.
     private func conclude(status: Int32, hudStatus: String = "done", message: String = "") {
         guard panelMode else {
+            // Say why a safety stop ended the run before the process exits.
+            if !message.isEmpty && status != 0 {
+                FileHandle.standardError.write(Data("skydive: \(message)\n".utf8))
+            }
             terminate(status: status)
             return
         }
@@ -933,11 +940,23 @@ setlinebuf(stdout)
 
 if CommandLine.arguments.contains("--probe-server") {
     let args = CommandLine.arguments
-    var endpoint = ProcessInfo.processInfo.environment["BASALT_ENDPOINT"].flatMap(URL.init(string:))
-        ?? Config.defaultEndpoint
+    func validProbeURL(_ text: String?) -> URL? {
+        guard let text, let u = URL(string: text),
+              ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host() != nil else { return nil }
+        return u
+    }
+    var endpoint = Config.defaultEndpoint
+    // An override that is present but invalid is an error, never a silent
+    // fallback that would send a credential to the default server.
+    if let env = ProcessInfo.processInfo.environment["BASALT_ENDPOINT"] {
+        guard let u = validProbeURL(env) else {
+            FileHandle.standardError.write(Data("probe: BASALT_ENDPOINT is not a valid http(s) address.\n".utf8))
+            exit(2)
+        }
+        endpoint = u
+    }
     if let i = args.firstIndex(of: "--endpoint") {
-        guard args.indices.contains(i + 1), let u = URL(string: args[i + 1]),
-              ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host() != nil else {
+        guard args.indices.contains(i + 1), let u = validProbeURL(args[i + 1]) else {
             FileHandle.standardError.write(Data("probe: --endpoint needs a valid http(s) address.\n".utf8))
             exit(2)
         }
