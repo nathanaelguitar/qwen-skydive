@@ -503,8 +503,17 @@ final class AgentLoop {
     /// True (and the run is ended with an explanation) when a live run has
     /// lost its Esc-twice stop.
     private func killSwitchLost() -> Bool {
-        guard config.live, !killSwitchHealthy else { return false }
-        stopReason = "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again."
+        guard config.live else { return false }
+        if killSwitchHealthy && !AXIsProcessTrusted() {
+            // Accessibility was revoked mid-run: the agent can no longer act.
+            stopReason = "Accessibility was turned off, so I stopped."
+            interrupt()
+            return true
+        }
+        guard !killSwitchHealthy else { return false }
+        stopReason = IsSecureEventInputEnabled()
+            ? "Another app is hiding keystrokes (a password field or Secure Keyboard Entry), so Esc ×2 can’t stop me. I stopped; try again when it’s off."
+            : "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again."
         interrupt()
         return true
     }
@@ -775,6 +784,11 @@ final class AgentLoop {
                     message: "Allow Accessibility first so I can click and type for you.", seconds: 6)
             Permission.accessibility.request()
             showSetup(firstRun: false)
+            return
+        }
+        if Settings.shared.live && !killSwitchHealthy && IsSecureEventInputEnabled() {
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "Another app is hiding keystrokes (a password field or Secure Keyboard Entry), so Esc twice couldn’t stop me. Close it and try again.", seconds: 6)
             return
         }
         if Settings.shared.live && !killSwitchHealthy {

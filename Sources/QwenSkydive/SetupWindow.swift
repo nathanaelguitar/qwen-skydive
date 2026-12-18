@@ -40,10 +40,13 @@ final class SetupModel {
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 guard !Task.isCancelled else { return }
                 Settings.shared.persistAPIKey()
+                self.keychainFailed = Settings.shared.keychainFailed
             }
         }
     }
     private var keyWrite: Task<Void, Never>?
+    /// Mirrors Settings.keychainFailed so the view redraws when a save fails.
+    var keychainFailed = Settings.shared.keychainFailed
 
     /// True when a key would travel over plain http.
     var keyOverPlainHTTP: Bool {
@@ -282,7 +285,7 @@ struct SetupView: View {
             TextField("Model", text: $model.model)
             SecureField("API key (optional)", text: $model.apiKey)
         } footer: {
-            if Settings.shared.keychainFailed {
+            if model.keychainFailed {
                 Label("The Keychain refused to save or remove the key. Allow access in Keychain Access, or the old key may come back after a restart.",
                       systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.caption)
             }

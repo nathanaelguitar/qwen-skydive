@@ -61,6 +61,17 @@ final class Settings {
                 return
             }
             addressHasCredentials = false
+            // Half-typed text such as "https://user:secret" (before the "@") must
+            // not reach UserDefaults: save only a complete address, i.e. one whose
+            // host part has no ":" that is not a numeric port.
+            let t = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let schemeEnd = t.range(of: "://") {
+                let authority = t[schemeEnd.upperBound...].prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+                if !authority.hasPrefix("["), let colon = authority.lastIndex(of: ":"),
+                   Int(authority[authority.index(after: colon)...]) == nil || authority.filter({ $0 == ":" }).count > 1 {
+                    post(); return
+                }
+            }
             defaults.set(newValue, forKey: "endpoint"); post()
         }
     }
