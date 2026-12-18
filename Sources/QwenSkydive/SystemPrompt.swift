@@ -23,7 +23,8 @@ enum SystemPrompt {
     - {"kind":"right_click","point_2d":[x,y]}
     - {"kind":"type","text":"..."}                types at the focused field
     - {"kind":"key_press","key":"return"}         keys: return, tab, escape, \
-    space, up, down, left, right, enter, backspace
+    space, up, down, left, right, enter, backspace, a-z; add modifiers with \
+    "+": "cmd+space", "cmd+tab", "cmd+l", "cmd+shift+n"
     - {"kind":"scroll","amount":3}                + scrolls down, - scrolls up
     - {"kind":"wait","duration":0.5}              seconds; use after clicks \
     that open menus or windows
@@ -36,6 +37,10 @@ enum SystemPrompt {
     COORDINATES: point_2d is normalized 0..1000 on BOTH axes, [x, y], \
     origin top-left. Click the CENTER of the target control, not its edge. \
     Estimate from the clip; do not emit coordinates outside 0..1000.
+
+    OPENING AN APP: never hunt for its Dock icon. Open it with Spotlight: \
+    key_press "cmd+space", wait 0.6, type the app name, wait 0.8, key_press \
+    "return". Then check the next clip that the right app opened.
 
     RULES:
     - Work toward the GOAL only; ignore unrelated on-screen content.

@@ -135,7 +135,7 @@ public final class ActionExecutor: @unchecked Sendable {
         case .type:
             if let text = action.text, !text.isEmpty { typeText(text) }
         case .keyPress:
-            if let key = action.key, let keycode = Self.keycode(for: key) { fireKey(keycode: keycode) }
+            if let key = action.key, let combo = Self.keyCombo(for: key) { fireKey(keycode: combo.code, flags: combo.flags) }
         case .scroll:
             scroll(amount: action.amount ?? 0)
         case .wait:
@@ -234,14 +234,16 @@ public final class ActionExecutor: @unchecked Sendable {
         }
     }
 
-    private func fireKey(keycode: CGKeyCode) {
+    private func fireKey(keycode: CGKeyCode, flags: CGEventFlags = []) {
         guard config.live else {
-            log(AgentAction(kind: .keyPress), "keycode \(keycode)")
+            log(AgentAction(kind: .keyPress), "keycode \(keycode) flags \(flags.rawValue)")
             return
         }
         let source = Self.makeSource()
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: false) else { return }
+        down.flags = flags
+        up.flags = flags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }
@@ -261,8 +263,31 @@ public final class ActionExecutor: @unchecked Sendable {
         event.post(tap: .cghidEventTap)
     }
 
+    /// A key name, optionally with modifiers: "return", "cmd+space", "cmd+shift+4", "ctrl+tab".
+    static func keyCombo(for name: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+        let parts = name.lowercased().split(separator: "+", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let last = parts.last, !last.isEmpty, let code = keycode(for: last) else { return nil }
+        var flags: CGEventFlags = []
+        for modifier in parts.dropLast() {
+            switch modifier {
+            case "cmd", "command", "⌘": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "option", "opt", "alt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            default: return nil
+            }
+        }
+        return (code, flags)
+    }
+
     /// Maps the prompt's key names to virtual keycodes.
     static func keycode(for name: String) -> CGKeyCode? {
+        let letters: [Character: CGKeyCode] = [
+            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11,
+            "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35,
+            "l": 37, "j": 38, "k": 40, "n": 45, "m": 46]
+        if name.count == 1, let ch = name.lowercased().first, let code = letters[ch] { return code }
         switch name.lowercased() {
         case "return", "enter": return 36
         case "tab": return 48

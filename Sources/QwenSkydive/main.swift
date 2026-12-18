@@ -395,10 +395,6 @@ final class AgentLoop {
             if settingsDrifted() { break }
             _ = captureStalled()
             while restartingCapture && running && !interrupted { try? await Task.sleep(nanoseconds: 100_000_000) }
-            // A held button (drag, open menu) means the user is still in control.
-            if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
-                pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
-            }
             if Date() < pausedUntil {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 continue
@@ -717,12 +713,6 @@ final class AgentLoop {
         if killSwitchLost() { return true }
         if settingsDrifted() { return true }
         if captureStalled(at: plannedAt) || restartingCapture || capturePlanInvalid { return true }
-        // The user may have grabbed the mouse or a modifier since the loop last looked;
-        // the takeover monitor cancels asynchronously, so check directly too.
-        if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
-            client.injectUserText("(The user took control of the Mac. Ignore your last plan and plan again from the new screen.)")
-            return true
-        }
         if config.live && recorder.interruptionCount != plannedInterruptions {
             // Capture was interrupted (locked, asleep, blank) after this plan began.
             client.injectUserText("(The screen was interrupted, so your remaining actions were not run. Plan again from the new screen.)")
@@ -792,6 +782,8 @@ final class AgentLoop {
     private func confirmCountdown(_ reason: String) async -> Bool {
         // The model's text is bounded and flattened so the timer and the way to
         // cancel are always visible after it.
+        countdownActive = true
+        defer { countdownActive = false }
         let clean = String(reason.replacingOccurrences(of: "\n", with: " ").prefix(70))
         // The step was planned for this app: if another one comes to the front
         // while the countdown runs (⌘Tab, a click), the answer no longer applies.
@@ -889,7 +881,6 @@ final class AgentLoop {
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.menuTracking = false
-                self?.pausedUntil = Date().addingTimeInterval(1.5)
             }
         }
         // Displays plugged in/out or resized: keep the panel and the
@@ -1200,8 +1191,13 @@ final class AgentLoop {
         }) { eventMonitors.append(local) }
     }
 
+    /// The user's own mouse and keyboard never pause or cancel a task (owner, 2026-12-18): only
+    /// Esc twice or Stop do. The one exception is the 3-second countdown before an irreversible
+    /// step, where touching the mouse still cancels that single step.
+    private var countdownActive = false
+
     private func userTookOver(isMove: Bool, at location: CGPoint?) {
-        guard running, !interrupted, config.live else { return }
+        guard running, !interrupted, config.live, countdownActive else { return }
         // A cursor warp posts no marked event; ignore the few ms around one.
         if isMove && executor.isOwnWarpMove(at: location) { return }
         let alreadyPaused = Date() < pausedUntil
