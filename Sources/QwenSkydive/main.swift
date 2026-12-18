@@ -1059,7 +1059,10 @@ final class AgentLoop {
             // content), then carry on with their goal; only a real problem opens Settings.
             if verifyingServer {
                 // The goal already waiting keeps its place; a second phrase must not replace it.
-                started = true   // not a rejection: keep the defer from overwriting the field
+                started = true   // keep the defer from overwriting the field with a spoken second phrase
+                // A typed second Return empties the field first: give that text back, so the
+                // user's latest words are never lost (a non-empty field is left alone).
+                if panel?.draft.isEmpty ?? true { panel?.restoreDraft(text) }
                 present(status: "starting", points: [], telemetry: "", message: "Still checking the model server…", seconds: 3)
                 return
             }
