@@ -370,6 +370,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
             // The screen is not being delivered (locked, asleep, stopped): what is in
             // the ring is stale until a real or idle frame arrives again.
             stateLock.withLock { screenUnavailable = true; interruptions += 1 }
+            return   // whatever pixels such a sample carries are not the live screen
         }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
