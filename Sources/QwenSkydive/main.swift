@@ -393,7 +393,8 @@ final class AgentLoop {
             // was lost mid-run (Input Monitoring revoked, tap disabled).
             if killSwitchLost() { break }
             if settingsDrifted() { break }
-            if captureStalled() { break }
+            _ = captureStalled()
+            while restartingCapture && running && !interrupted { try? await Task.sleep(nanoseconds: 100_000_000) }
             // A held button (drag, open menu) means the user is still in control.
             if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
@@ -464,6 +465,7 @@ final class AgentLoop {
             do {
                 clip = try await recorder.captureClip()
                 plannedChanges = recorder.snapshotChangeCount
+                capturePlanInvalid = false   // this plan comes from the restarted stream
                 clipFailures = 0
             } catch {
                 print("skydive: clip failed — \(error)")
@@ -622,6 +624,12 @@ final class AgentLoop {
     private var plannedInterruptions = 0
     private var clipFailures = 0
     private var verifyingServer = false
+    /// Capture restarts after a long silence: bounded per session.
+    private var restartingCapture = false
+    private var capturePlanInvalid = false
+    private var captureRestarts = 0
+    /// Consecutive plans refused because the screen changed under them.
+    private var staleReplans = 0
     /// recorder.significantChangeCount when the plan's clip was captured.
     private var plannedChanges = 0
     /// When a batch was dropped because another app came to the front: planning must
@@ -658,19 +666,37 @@ final class AgentLoop {
 
     /// Live actions need evidence that the screen is still being captured: some frame or
     /// "unchanged" notice from ScreenCaptureKit within the last few seconds.
+    /// ScreenCaptureKit sends nothing while a screen is static, so silence alone cannot tell a
+    /// stalled stream from a quiet page. After a long silence the capture is restarted (a live
+    /// stream delivers a frame at once) and the plan is dropped; only repeated restarts stop the run.
     private func captureStalled() -> Bool {
-        guard config.live, sessionReady else { return false }
+        guard config.live, sessionReady, !restartingCapture else { return false }
         let last = [recorder.latestFrameDate, recorder.latestStreamSignalDate].compactMap { $0 }.max()
-        guard let last, Date().timeIntervalSince(last) > 10 else { return false }
-        stopReason = "I stopped seeing your screen, so I stopped. Check Screen Recording, then try again."
-        interrupt()
+        guard let last, Date().timeIntervalSince(last) > 30 else { return false }
+        captureRestarts += 1
+        if captureRestarts > 3 {
+            stopReason = "I stopped seeing your screen, so I stopped. Check Screen Recording, then try again."
+            interrupt()
+            return true
+        }
+        restartingCapture = true
+        capturePlanInvalid = true
+        client.injectUserText("(Screen capture was restarted, so your remaining actions were not run. Plan again from the new screen.)")
+        Task { @MainActor in
+            await recorder.stop()
+            do { try await recorder.start() } catch {
+                stopReason = "I can’t see your screen any more, so I stopped. Check Screen Recording, then try again."
+                interrupt()
+            }
+            restartingCapture = false
+        }
         return true
     }
 
     private func liveActionBlocked() -> Bool {
         if killSwitchLost() { return true }
         if settingsDrifted() { return true }
-        if captureStalled() { return true }
+        if captureStalled() || restartingCapture || capturePlanInvalid { return true }
         // The user may have grabbed the mouse or a modifier since the loop last looked;
         // the takeover monitor cancels asynchronously, so check directly too.
         if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
@@ -719,8 +745,14 @@ final class AgentLoop {
                 if self.config.live && !followsOwnInput && !afterConfirm
                     && self.recorder.significantChangeCount != self.plannedChanges {
                     self.client.injectUserText("(The screen changed while you were planning, so your remaining actions were not run. Plan again from the new screen.)")
+                    self.staleReplans += 1
+                    if self.staleReplans >= 3 {
+                        self.stopReason = "The screen keeps changing, so I stopped rather than act on a moving target. Try again when it settles."
+                        self.interrupt()
+                    }
                     return false
                 }
+                self.staleReplans = 0
                 return true
             }
         }
@@ -1053,6 +1085,9 @@ final class AgentLoop {
         frontDroppedAt = nil
         clipFailures = 0
         stalledSwitchRetries = 0
+        staleReplans = 0
+        captureRestarts = 0
+        capturePlanInvalid = false
         sessionReady = false
         pendingSteering = []
         // Set up front so a Stop pressed while the session is still starting
