@@ -411,12 +411,14 @@ final class AgentLoop {
                     if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 }
                 if interrupted { break }
-                if let changed = frontChangedAt {
-                    for _ in 0..<20 where (recorder.latestFrameDate ?? .distantPast) < changed {
-                        try? await Task.sleep(nanoseconds: 100_000_000)
-                    }
-                    frontHandledAt = changed
+                // Another app may take over while we wait: always wait for the NEWEST switch.
+                var waited = 0
+                while let changed = frontChangedAt, waited < 20,
+                      (recorder.latestFrameDate ?? .distantPast) < changed {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    waited += 1
                 }
+                frontHandledAt = frontChangedAt ?? frontHandledAt
                 if interrupted { break }
                 plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date()
             }
@@ -998,7 +1000,7 @@ final class AgentLoop {
         // A voice interrupt ends the current batch but the run continues, so
         // clear the latch again or no later action would ever fire.
         executor.rearm()
-        client.injectUserText(phrase)
+        client.injectSteering(phrase)
     }
 
     private func finish(status: String, message: String) {

@@ -46,6 +46,16 @@ public final class BasaltClient: @unchecked Sendable {
         lock.withLock { history.append(ChatMessage(role: .user, text: text)); pruneLocked() }
     }
 
+    /// The user's own corrections stay in every request, even after the rolling
+    /// history has dropped the turn they were typed in (newest six).
+    private var steering: [String] = []
+    public func injectSteering(_ text: String) {
+        lock.withLock {
+            steering.append(text); if steering.count > 6 { steering.removeFirst() }
+            history.append(ChatMessage(role: .user, text: text)); pruneLocked()
+        }
+    }
+
     private func pruneLocked() {
         let keep = config.historyExchanges
         guard history.count > 2 + keep * 2 else { return }
@@ -54,6 +64,9 @@ public final class BasaltClient: @unchecked Sendable {
         let tail = Array(history.suffix(keep * 2))
         var pruned: [ChatMessage] = Array(system)
         if let goal, !tail.contains(where: { $0.text == goal.text }) { pruned.append(goal) }
+        for note in steering where !tail.contains(where: { $0.text == note }) {
+            pruned.append(ChatMessage(role: .user, text: note))
+        }
         // Only the newest clip stays as video; older turns become a short
         // placeholder so the request does not carry several base64 MP4s and
         // the server's prefix cache stays lean.
