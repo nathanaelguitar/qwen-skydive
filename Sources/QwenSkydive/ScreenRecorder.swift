@@ -386,12 +386,15 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         // When the pixels were captured, not when this callback finished: a frame
         // that was queued before an app switch must not look newer than the switch.
         let capturedAt = Self.captureDate(of: sampleBuffer, fallback: now)
-        if let grid = lumaOf(target) { updateDelta(with: grid) }
+        let significant = lumaOf(target).map { updateDelta(with: $0) } ?? false
         stateLock.lock(); lastTargetBuffer = target; stateLock.unlock()
         ring.append(.init(buffer: target, at: now))
         // Published only after the pixels are in the ring: a waiter that sees this
-        // time and snapshots the ring must find the frame there.
-        stateLock.withLock { realFrameDate = capturedAt; screenUnavailable = false }
+        // time or count and snapshots the ring must find the frame there.
+        stateLock.withLock {
+            realFrameDate = capturedAt; screenUnavailable = false
+            if significant { significantChanges += 1 }
+        }
     }
 
     public nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
@@ -451,20 +454,23 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Compares this frame's luma grid against the previous one and flags a
     /// significant change when the mean absolute difference exceeds the
     /// threshold. Runs on the capture queue only.
-    private func updateDelta(with grid: [UInt8]) {
+    @discardableResult
+    private func updateDelta(with grid: [UInt8]) -> Bool {
         stateLock.lock()
         let previous = previousLuma
         previousLuma = grid
         stateLock.unlock()
-        guard let previous, previous.count == grid.count else { return }
+        guard let previous, previous.count == grid.count else { return false }
         var total = 0
         for index in 0..<grid.count {
             total += abs(Int(grid[index]) - Int(previous[index]))
         }
         let mean = Double(total) / Double(grid.count)
         if mean > config.deltaThreshold {
-            stateLock.lock(); significantSinceLastSend = true; significantChanges += 1; stateLock.unlock()
+            stateLock.lock(); significantSinceLastSend = true; stateLock.unlock()
+            return true
         }
+        return false
     }
 
     /// Counts large on-screen changes since the app started (never reset, so two

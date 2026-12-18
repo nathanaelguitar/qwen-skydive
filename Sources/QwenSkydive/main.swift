@@ -1053,6 +1053,10 @@ final class AgentLoop {
             return
         }
         print("[voice] steering — \(phrase)")
+        // A batch that was cut short did not all happen: the model's history lists it whole.
+        if currentActions != nil {
+            client.injectUserText("(The user interrupted: actions from your last plan that had not run yet were cancelled.)")
+        }
         planEpoch += 1   // a reply already on its way describes the old instruction
         currentRequest?.cancel()
         currentRequest = nil
