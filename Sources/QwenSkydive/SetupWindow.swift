@@ -39,8 +39,8 @@ final class SetupModel {
 
     /// True when a key would travel over plain http.
     var keyOverPlainHTTP: Bool {
-        !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
-            && URL(string: endpoint)?.scheme?.lowercased() == "http"
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme?.lowercased() == "http"
     }
     var live: Bool { didSet { Settings.shared.live = live } }
     var hotkey: HotkeyChoice { didSet { Settings.shared.hotkey = hotkey } }

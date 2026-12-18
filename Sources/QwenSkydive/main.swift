@@ -543,6 +543,12 @@ final class AgentLoop {
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let panel = self.panel else { return }
+                // The model saw the old primary display; actions would land on
+                // a different one. End a live run instead of guessing.
+                if self.running && self.config.live {
+                    self.stopReason = "The main display changed, so I stopped. Start the task again."
+                    self.interrupt()
+                }
                 panel.repositionOnPrimary()
                 self.hud.refreshScreen()
                 self.hud.usePanel(bottomY: panel.pillBottomY)
@@ -693,7 +699,8 @@ final class AgentLoop {
     /// current batch is dropped and the agent resumes after 1.5 s of calm.
     private func installTakeoverMonitor() {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
-                                           .scrollWheel, .leftMouseDown, .rightMouseDown]
+                                           .scrollWheel, .leftMouseDown, .rightMouseDown,
+                                           .otherMouseDown, .otherMouseDragged]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
             // Input the agent posted carries a marker; only real input counts.
             if SyntheticEvent.isOurs(event.cgEvent) { return }

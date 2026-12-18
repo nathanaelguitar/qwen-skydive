@@ -187,6 +187,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = .statusBar
+        // Stay up when another app is activated: hiding without hide() would
+        // skip the mic shutdown and leave listening with no indicator.
+        panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = false
         panel.contentView = view
