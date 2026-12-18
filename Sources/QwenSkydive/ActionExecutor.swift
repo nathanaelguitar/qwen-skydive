@@ -97,8 +97,16 @@ public final class ActionExecutor: @unchecked Sendable {
             if config.live, let mayContinue, !(await mayContinue(followsOwnInput, false, action.point2D)) { return }
             // A Stop or takeover can arrive while that check was suspended.
             if isCancelled || Task.isCancelled { return }
-            // A present `confirm` always means "ask first", even when blank.
-            if config.live, let raw = action.confirm, let confirmHandler {
+            // A present `confirm` always means "ask first", even when blank. Return in a chat or
+            // mail app sends, so it always asks, whatever the model said.
+            var confirmReason = action.confirm
+            if confirmReason == nil, config.live, action.kind == .keyPress,
+               let key = action.key?.lowercased(), key == "return" || key == "enter" || key.hasSuffix("+return"),
+               let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+               ActionLog.messagingBundleIDs.contains(bundle) {
+                confirmReason = "Send this message"
+            }
+            if config.live, let raw = confirmReason, let confirmHandler {
                 let reason = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard await confirmHandler(reason.isEmpty ? "Do an irreversible step" : reason),
                       !isCancelled, !Task.isCancelled else { return }
@@ -118,6 +126,8 @@ public final class ActionExecutor: @unchecked Sendable {
     private func run(_ action: AgentAction) async {
         incrementPending()
         defer { decrementPending() }
+        ActionLog.record(action, live: config.live,
+                         app: NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")
 
         switch action.kind {
         case .click:

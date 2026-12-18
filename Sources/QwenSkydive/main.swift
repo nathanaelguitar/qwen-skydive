@@ -151,11 +151,13 @@ func printUsage() {
 final class MenuActions: NSObject {
     var show: () -> Void = {}
     var stop: () -> Void = {}
+    var pause: () -> Void = {}
     var quit: () -> Void = {}
     var settings: () -> Void = {}
     @objc func doSettings() { settings() }
     @objc func doShow() { show() }
     @objc func doStop() { stop() }
+    @objc func doPause() { pause() }
     @objc func doQuit() { quit() }
     func item(_ title: String, _ action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -394,6 +396,7 @@ final class AgentLoop {
             if killSwitchLost() { break }
             if settingsDrifted() { break }
             _ = captureStalled()
+            while userPaused && running && !interrupted { try? await Task.sleep(nanoseconds: 100_000_000) }
             while restartingCapture && running && !interrupted { try? await Task.sleep(nanoseconds: 100_000_000) }
             if Date() < pausedUntil {
                 try? await Task.sleep(nanoseconds: 100_000_000)
@@ -542,6 +545,7 @@ final class AgentLoop {
                     telemetry: latencyTelemetry ?? "",
                     message: response.shown)
             print("[\(response.status.rawValue)] \(response.thought)")
+            ActionLog.note("MODEL \(response.status.rawValue) says=\"\(response.shown)\" thought=\"\(response.thought)\" actions=\(response.actions.map { $0.kind.rawValue }.joined(separator: ","))")
 
             switch response.status {
             case .done:
@@ -712,6 +716,7 @@ final class AgentLoop {
     private func liveActionBlocked() -> Bool {
         if killSwitchLost() { return true }
         if settingsDrifted() { return true }
+        if userPaused { return true }
         if captureStalled(at: plannedAt) || restartingCapture || capturePlanInvalid { return true }
         if config.live && recorder.interruptionCount != plannedInterruptions {
             // Capture was interrupted (locked, asleep, blank) after this plan began.
@@ -840,6 +845,7 @@ final class AgentLoop {
             if self?.verifyingServer == true { self?.verifyGeneration += 1 }
         }
         panel.onStop = { [weak self] in self?.interrupt() }
+        panel.onPause = { [weak self] in self?.togglePause() }
         panel.onMic = { [weak self] on in
             if on { self?.voice?.start() } else { self?.voice?.stop() }
         }
@@ -905,6 +911,7 @@ final class AgentLoop {
         let actions = MenuActions()
         actions.show = { [weak self] in self?.panel?.show() }
         actions.stop = { [weak self] in self?.interrupt() }
+        actions.pause = { [weak self] in self?.togglePause() }
         actions.settings = { [weak self] in self?.showSetup(firstRun: false) }
         actions.quit = { [weak self] in
             self?.interrupt()
@@ -917,6 +924,9 @@ final class AgentLoop {
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Skydive")
         let menu = NSMenu()
         menu.addItem(actions.item("Show Skydive", #selector(MenuActions.doShow)))
+        let pauseItem = actions.item("Pause", #selector(MenuActions.doPause))
+        pauseMenuItem = pauseItem
+        menu.addItem(pauseItem)
         menu.addItem(actions.item("Stop", #selector(MenuActions.doStop)))
         menu.addItem(.separator())
         menu.addItem(actions.item("Settings…", #selector(MenuActions.doSettings)))
@@ -1132,6 +1142,7 @@ final class AgentLoop {
             return
         }
         started = true
+        ActionLog.note("GOAL \"\(text)\" \(Settings.shared.live ? "LIVE" : "preview") front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
         currentGoal = text
         submittedLive = Settings.shared.live
         submittedEndpoint = Settings.shared.endpointURL
@@ -1143,6 +1154,9 @@ final class AgentLoop {
         staleReplans = 0
         captureRestarts = 0
         capturePlanInvalid = false
+        userPaused = false
+        pauseMenuItem?.title = "Pause"
+        panel?.setPaused(false)
         sessionReady = false
         pendingSteering = []
         // Set up front so a Stop pressed while the session is still starting
@@ -1196,6 +1210,29 @@ final class AgentLoop {
     /// step, where touching the mouse still cancels that single step.
     private var countdownActive = false
 
+    /// Paused by the user's own button (panel or menu bar), never by their input: the plan in
+    /// flight is dropped, nothing acts until Resume, and the model replans from the screen then.
+    private var userPaused = false
+    private var pauseMenuItem: NSMenuItem?
+
+    func togglePause() {
+        guard running, !interrupted else { return }
+        userPaused.toggle()
+        pauseMenuItem?.title = userPaused ? "Resume" : "Pause"
+        panel?.setPaused(userPaused)
+        if userPaused {
+            planEpoch += 1
+            currentRequest?.cancel(); currentRequest = nil
+            currentActions?.cancel(); currentActions = nil
+            executor.flushAndCancel(); executor.rearm()
+            present(status: "paused", points: [], telemetry: "",
+                    message: "Paused. Press Resume (menu bar or the play button) to continue.")
+        } else {
+            client.injectUserText("(The user paused you and has resumed. Plan again from the current screen.)")
+            present(status: "starting", points: [], telemetry: "", message: "Resuming…")
+        }
+    }
+
     private func userTookOver(isMove: Bool, at location: CGPoint?) {
         guard running, !interrupted, config.live, countdownActive else { return }
         // A cursor warp posts no marked event; ignore the few ms around one.
@@ -1239,6 +1276,7 @@ final class AgentLoop {
         executor.flushAndCancel()
         hud.clear()
         print("skydive: interrupt — in-flight request cancelled, action queue flushed.")
+        ActionLog.note("STOP (Esc twice, Stop, or shortcut) reason=\(stopReason ?? "user")")
     }
 
     /// Voice steering: a spoken phrase interrupts the current task and
@@ -1272,6 +1310,7 @@ final class AgentLoop {
 
     /// CLI runs exit; panel sessions go back to idle and keep the app alive.
     private func conclude(status: Int32, hudStatus: String = "done", message: String = "") {
+        ActionLog.note("END status=\(hudStatus) \"\(message)\"")
         guard panelMode else {
             // Say why a safety stop ended the run before the process exits.
             if !message.isEmpty && status != 0 {

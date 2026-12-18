@@ -1,10 +1,11 @@
+import AppKit
 import Foundation
 
 /// The system prompt sent on every request. Kept tight on purpose: every
 /// byte here is re-prefilled on each turn, and the Spark's prefix cache
 /// stays lean only while the prompt prefix is stable.
 enum SystemPrompt {
-    static let text = """
+    static let base = """
     You are qwen-skydive, a GUI agent that sees the user's screen as short \
     video micro-clips (3-4 fps) from Basalt on a DGX Spark and acts on it.
 
@@ -57,4 +58,15 @@ enum SystemPrompt {
     to do on the screen, answer in one friendly sentence in "message", use \
     "status":"need_input" and "actions":[]. Do not describe the screen.
     """
+
+    /// The prompt, plus facts about this Mac the model cannot see in a clip.
+    static var text: String {
+        var out = base
+        if let url = URL(string: "https://example.com"),
+           let app = NSWorkspace.shared.urlForApplication(toOpen: url) {
+            let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+            out += "\n\nTHIS MAC: the default web browser is \(name). When asked for \"the browser\" or to \"browse\", open \(name)."
+        }
+        return out
+    }
 }

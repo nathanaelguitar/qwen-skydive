@@ -12,6 +12,7 @@ final class PanelView: NSView {
     let field = NSTextField()
     let micButton = NSButton()
     let stopButton = NSButton()
+    let pauseButton = NSButton()
     let closeButton = NSButton()
     private let pill = NSView()
     private let dot = NSView()
@@ -51,13 +52,18 @@ final class PanelView: NSView {
         field.cell?.usesSingleLineMode = true
         pill.addSubview(field)
 
-        configure(micButton, symbol: "mic.fill", tint: NSColor.white.withAlphaComponent(0.8), x: 372)
+        configure(micButton, symbol: "mic.fill", tint: NSColor.white.withAlphaComponent(0.8), x: 432)
         configure(closeButton, symbol: "xmark", tint: NSColor.white.withAlphaComponent(0.55), x: 480, size: 28)
         configure(stopButton, symbol: "stop.fill", tint: .black, x: 468)
         stopButton.wantsLayer = true
         stopButton.layer?.backgroundColor = NSColor.white.cgColor
         stopButton.layer?.cornerRadius = 16
         stopButton.isHidden = true
+        configure(pauseButton, symbol: "pause.fill", tint: .black, x: 392)
+        pauseButton.wantsLayer = true
+        pauseButton.layer?.backgroundColor = NSColor.white.cgColor
+        pauseButton.layer?.cornerRadius = 16
+        pauseButton.isHidden = true
 
         previewTag.frame = NSRect(x: 292, y: 19, width: 70, height: 18)
         previewTag.isEditable = false
@@ -80,6 +86,10 @@ final class PanelView: NSView {
     private let previewTag = NSTextField(labelWithString: "")
 
     func setLive(_ live: Bool) { previewTag.isHidden = live }
+    func setPaused(_ paused: Bool) {
+        pauseButton.image = NSImage(systemSymbolName: paused ? "play.fill" : "pause.fill", accessibilityDescription: paused ? "Resume" : "Pause")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
+    }
 
     /// Resting look: a neutral dot and hairline border, no glow.
     func setIdle() {
@@ -200,6 +210,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         view.micButton.action = #selector(micTapped)
         view.stopButton.target = self
         view.stopButton.action = #selector(stopTapped)
+        view.pauseButton.target = self
+        view.pauseButton.action = #selector(pauseTapped)
         view.closeButton.target = self
         view.closeButton.action = #selector(closeTapped)
         setRunning(false)
@@ -260,6 +272,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         let passThrough = running && live
         panel.ignoresMouseEvents = passThrough
         view.stopButton.isHidden = !running || passThrough
+        view.pauseButton.isHidden = !running || passThrough
+        if !running { view.setPaused(false) }
         // The mic button cannot be reached safely either (a click would fall
         // through to the app below), so it is hidden too.
         // Kept visible (red) while listening, so recording is never hidden.
@@ -319,6 +333,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     }
 
     @objc private func stopTapped() { onStop() }
+    @objc private func pauseTapped() { onPause() }
+    var onPause: () -> Void = {}
+    func setPaused(_ paused: Bool) { view.setPaused(paused) }
 
     @objc private func closeTapped() { hide() }
 
