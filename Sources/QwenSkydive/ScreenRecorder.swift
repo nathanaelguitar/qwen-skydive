@@ -258,6 +258,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         previousLuma = nil
         activeStream = nil
         realFrameDate = nil
+        streamSignalDate = nil
         significantSinceLastSend = false
         lastSendDate = Date.distantPast
         stateLock.unlock()
@@ -340,7 +341,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
-        stateLock.lock(); let current = activeStream; stateLock.unlock()
+        stateLock.lock(); let current = activeStream
+        if current === stream { streamSignalDate = Date() }   // any sample proves the stream is alive
+        stateLock.unlock()
         guard current === stream else { return }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
@@ -453,6 +456,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// When the last frame with NEW pixels arrived (repeated idle frames don't count).
     public var latestFrameDate: Date? { stateLock.withLock { realFrameDate } }
     private var realFrameDate: Date?
+    /// Last time ScreenCaptureKit delivered anything (new pixels or an "unchanged" notice).
+    private var streamSignalDate: Date?
+    public var latestStreamSignalDate: Date? { stateLock.withLock { streamSignalDate } }
     public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil } }
 
     public func captureClip() async throws -> Data {

@@ -354,7 +354,7 @@ final class AgentLoop {
         executor.rearm()
         lastStatus = "acting"
         client.seed(goal: currentGoal)
-        for phrase in pendingSteering { client.injectUserText(phrase) }
+        for phrase in pendingSteering { client.injectSteering(phrase) }
         pendingSteering = []
         sessionReady = true
         present(status: "starting",
@@ -418,6 +418,22 @@ final class AgentLoop {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                     waited += 1
                 }
+                if let changed = frontChangedAt, (recorder.latestFrameDate ?? .distantPast) < changed {
+                    // No new pixels since the switch. If ScreenCaptureKit is still sending
+                    // "unchanged" notices, the screen really is static and what we hold is
+                    // current; if it sent nothing at all, capture has stalled: do not trust it.
+                    if (recorder.latestStreamSignalDate ?? .distantPast) < changed {
+                        stalledSwitchRetries += 1
+                        if stalledSwitchRetries > 3 {
+                            stopReason = "Screen capture stopped updating, so I stopped."
+                            interrupt()
+                            break
+                        }
+                        frontDroppedAt = Date()
+                        continue
+                    }
+                }
+                stalledSwitchRetries = 0
                 frontHandledAt = frontChangedAt ?? frontHandledAt
                 if interrupted { break }
                 plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier; plannedAt = Date()
@@ -578,6 +594,7 @@ final class AgentLoop {
     /// wait for frames of the new screen before it trusts the new front app.
     private var frontDroppedAt: Date?
     private var frontHandledAt = Date.distantPast
+    private var stalledSwitchRetries = 0
     /// Last time any app was activated (frontmost app changed).
     private var frontChangedAt: Date?
     /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
@@ -891,6 +908,7 @@ final class AgentLoop {
         DragHelper.shared.hide()   // the permission card must never sit under a running task
         stopReason = nil   // a reason left by an earlier session must not leak into this one
         frontDroppedAt = nil
+        stalledSwitchRetries = 0
         sessionReady = false
         pendingSteering = []
         // Set up front so a Stop pressed while the session is still starting
