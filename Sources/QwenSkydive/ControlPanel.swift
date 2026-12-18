@@ -247,9 +247,11 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         // through to the app below), so it is hidden too.
         // Kept visible (red) while listening, so recording is never hidden.
         view.micButton.isHidden = passThrough && !micOn
+        // Under click-through it is a recording indicator, not a button.
+        view.micButton.isEnabled = !passThrough
         view.closeButton.isHidden = running
         if running { releaseFocus() }
-        view.setPlaceholder(passThrough ? "Working… Esc twice to stop"
+        view.setPlaceholder(passThrough ? (micOn ? "Listening… Esc twice to stop" : "Working… Esc twice to stop")
                                         : (running ? "Type to steer" : "Talk or type"))
         view.setLive(live)
         if running { view.setAccent(.systemCyan) } else { view.setIdle() }

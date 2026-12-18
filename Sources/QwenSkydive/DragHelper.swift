@@ -43,6 +43,7 @@ final class DragHelper {
     private var timer: Timer?
     private var permission: Permission?
     private var missingTicks = 0
+    private var waitedTicks = 0
     private var finished = false
     private var sawSettings = false
     private var generation = 0
@@ -56,6 +57,7 @@ final class DragHelper {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         self.permission = permission
         missingTicks = 0
+        waitedTicks = 0
         finished = false
         sawSettings = false
         generation += 1
@@ -149,6 +151,10 @@ final class DragHelper {
             if sawSettings {
                 missingTicks += 1
                 if missingTicks > 5 { hide() }
+            } else {
+                // System Settings never showed up: give up after ~20 s.
+                waitedTicks += 1
+                if waitedTicks > 50 { hide() }
             }
             return
         }

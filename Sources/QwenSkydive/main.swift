@@ -733,6 +733,7 @@ final class AgentLoop {
         }
         currentGoal = text
         submittedLive = Settings.shared.live
+        DragHelper.shared.hide()   // the permission card must never sit under a running task
         stopReason = nil   // a reason left by an earlier session must not leak into this one
         sessionReady = false
         pendingSteering = []
@@ -814,6 +815,8 @@ final class AgentLoop {
         }
         guard running, !interrupted else { return }
         interrupted = true
+        // Stopping stops recording right now, not whenever the loop notices.
+        if panelMode { voice?.stop(); panel?.setMic(false) }
         currentRequest?.cancel()
         currentRequest = nil
         currentActions?.cancel()
