@@ -195,6 +195,8 @@ public final class ActionExecutor: @unchecked Sendable {
         let chunkSize = 20
         var offset = 0
         while offset < utf16.count {
+            // A takeover or Stop mid-text must stop the typing, not just the next action.
+            if isCancelled || Task.isCancelled { return }
             let end = min(offset + chunkSize, utf16.count)
             let chunk = Array(utf16[offset..<end])
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),

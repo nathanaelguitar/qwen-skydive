@@ -82,7 +82,11 @@ final class SetupModel {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            // Same redirect rule as real requests: a redirect to another origin
+            // (a login page, say) must never count as the server answering.
+            let session = URLSession(configuration: .ephemeral, delegate: SameOriginRedirects(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (_, response) = try await session.data(for: request)
             guard generation == testGeneration else { return }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             // A server that answers at this exact address is the one the user chose.

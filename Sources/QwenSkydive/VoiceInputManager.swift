@@ -79,7 +79,11 @@ public final class VoiceInputManager {
     }
 
     private func beginListening(with recognizer: SFSpeechRecognizer) {
-        guard wantsListening, !isListening, recognizer.isAvailable else { return }
+        guard wantsListening, !isListening else { return }
+        guard recognizer.isAvailable else {
+            report("skydive: speech recognizer unavailable — voice steering off.")
+            return
+        }
         AVAudioApplication.requestRecordPermission { @Sendable granted in
             Task { @MainActor in
                 guard granted else {
@@ -151,7 +155,11 @@ public final class VoiceInputManager {
     private func restartIfWanted() {
         teardownEngine()
         isListening = false
-        guard wantsListening, let recognizer, recognizer.isAvailable else { return }
+        guard wantsListening else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            report("skydive: speech recognizer unavailable — voice steering off.")
+            return
+        }
         // A failed restart must not spin: the tap installation and engine
         // start report their own errors and leave `isListening` false.
         runRecognition(with: recognizer)

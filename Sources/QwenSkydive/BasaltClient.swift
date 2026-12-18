@@ -26,6 +26,8 @@ public final class BasaltClient: @unchecked Sendable {
         self.session = URLSession(configuration: cfg, delegate: SameOriginRedirects(), delegateQueue: nil)
     }
 
+    deinit { session.finishTasksAndInvalidate() }   // the session retains its delegate
+
     // MARK: Conversation state
 
     /// Seeds history with the system prompt and the goal, then keeps only
@@ -218,7 +220,7 @@ public final class BasaltClient: @unchecked Sendable {
 }
 
 /// Refuses redirects that leave the original scheme, host or port.
-private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
