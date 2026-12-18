@@ -509,10 +509,11 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
-        var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
-        // The change counter as it was when these frames were taken (encoding takes
-        // time; changes during it are not in the video).
+        // The change counter is read BEFORE the frames: a change that lands in between
+        // is then counted but possibly also in the video, which can only cancel a step
+        // needlessly, never let a changed screen through.
         stateLock.withLock { snapshotChanges = significantChanges }
+        var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
         if frames.count < 2 {
             // Static screen with nothing delivered inside the window: reuse
             // the last frame so the heartbeat still reports the screen. A
