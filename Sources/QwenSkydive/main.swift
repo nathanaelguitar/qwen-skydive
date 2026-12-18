@@ -393,6 +393,7 @@ final class AgentLoop {
             // was lost mid-run (Input Monitoring revoked, tap disabled).
             if killSwitchLost() { break }
             if settingsDrifted() { break }
+            if captureStalled() { break }
             // A held button (drag, open menu) means the user is still in control.
             if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
@@ -654,9 +655,21 @@ final class AgentLoop {
         return true
     }
 
+    /// Live actions need evidence that the screen is still being captured: some frame or
+    /// "unchanged" notice from ScreenCaptureKit within the last few seconds.
+    private func captureStalled() -> Bool {
+        guard config.live, sessionReady else { return false }
+        let last = [recorder.latestFrameDate, recorder.latestStreamSignalDate].compactMap { $0 }.max()
+        guard let last, Date().timeIntervalSince(last) > 10 else { return false }
+        stopReason = "I stopped seeing your screen, so I stopped. Check Screen Recording, then try again."
+        interrupt()
+        return true
+    }
+
     private func liveActionBlocked() -> Bool {
         if killSwitchLost() { return true }
         if settingsDrifted() { return true }
+        if captureStalled() { return true }
         // The user may have grabbed the mouse or a modifier since the loop last looked;
         // the takeover monitor cancels asynchronously, so check directly too.
         if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
@@ -700,6 +713,13 @@ final class AgentLoop {
                 // on purpose: re-baseline there. The first action (and the check after a
                 // countdown) must still match the screen the plan was made from.
                 if followsOwnInput && !afterConfirm { self.plannedChanges = self.recorder.significantChangeCount }
+                // A first action (or one after a passive wait) must still match the screen the
+                // plan was made from: a page that finished loading or a dialog is a new target.
+                if self.config.live && !followsOwnInput && !afterConfirm
+                    && self.recorder.significantChangeCount != self.plannedChanges {
+                    self.client.injectUserText("(The screen changed while you were planning, so your remaining actions were not run. Plan again from the new screen.)")
+                    return false
+                }
                 return true
             }
         }
