@@ -119,6 +119,44 @@ final class Settings {
         guard t == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
         defaults.set(t, forKey: "confirmedEndpoint")
     }
+    /// The same check as Settings → Test connection, run on the saved address and key:
+    /// only a model-list request, never any screen content. Confirms the address on success.
+    /// Returns nil when the server is fine, otherwise a message for the user.
+    func verifyServer() async -> String? {
+        guard let url = endpointURL, endpointProblem == nil else { return endpointProblem ?? "That address isn’t a valid http(s) URL." }
+        let tested = endpoint
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if let r = url.path.range(of: "/chat/completions", options: [.backwards, .anchored]) {
+            comps?.path = String(url.path[..<r.lowerBound]) + "/models"
+        } else { comps?.path = "/v1/models" }
+        comps?.query = nil
+        guard let modelsURL = comps?.url else { return "Bad address." }
+        var request = URLRequest(url: modelsURL, timeoutInterval: 5)
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        do {
+            let session = URLSession(configuration: .ephemeral, delegate: SameOriginRedirects(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (body, response) = try await session.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let entries = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] as? [Any]
+            let isModelList = entries.map { !$0.isEmpty && $0.allSatisfy { ($0 as? [String: Any])?["id"] is String } } ?? false
+            if (200..<300).contains(code) && isModelList {
+                // The address may have been changed by another copy while we waited.
+                guard tested.trimmingCharacters(in: .whitespacesAndNewlines) == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                    return "The server address changed while I was checking it. Try again."
+                }
+                confirmEndpoint(tested: tested); post()
+                return nil
+            }
+            revokeConfirmation(tested: tested)
+            if (200..<300).contains(code) { return "That address answered, but it doesn’t look like a model server." }
+            return code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code)."
+        } catch {
+            revokeConfirmation(tested: tested)
+            return "Can’t reach \(url.host() ?? "the server"). Is the Spark on and Tailscale connected?"
+        }
+    }
     var setupDone: Bool {
         get { defaults.bool(forKey: "setupDone") }
         set { defaults.set(newValue, forKey: "setupDone") }

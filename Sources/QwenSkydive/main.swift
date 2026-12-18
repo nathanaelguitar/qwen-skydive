@@ -621,6 +621,7 @@ final class AgentLoop {
     private var plannedAt = Date.distantPast
     private var plannedInterruptions = 0
     private var clipFailures = 0
+    private var verifyingServer = false
     /// recorder.significantChangeCount when the plan's clip was captured.
     private var plannedChanges = 0
     /// When a batch was dropped because another app came to the front: planning must
@@ -999,9 +1000,24 @@ final class AgentLoop {
             return
         }
         if !Settings.shared.endpointConfirmed {
-            present(status: "need_input", points: [], telemetry: "",
-                    message: "I send clips of your screen to the model server. In Settings → Model, press Test connection to confirm this address.", seconds: 8)
-            showSetup(firstRun: false, pane: .model)
+            // Check the server for the user (the same request as Test connection, no screen
+            // content), then carry on with their goal; only a real problem opens Settings.
+            if verifyingServer { panel?.restoreDraft(text); return }
+            verifyingServer = true
+            present(status: "starting", points: [], telemetry: "", message: "Checking the model server…", seconds: 6)
+            Task { @MainActor in
+                let problem = await Settings.shared.verifyServer()
+                verifyingServer = false
+                if let problem {
+                    panel?.restoreDraft(text)
+                    present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 8)
+                    showSetup(firstRun: false, pane: .model)
+                } else if !running {
+                    observedEndpoint = Settings.shared.endpointURL
+                    panel?.clearDraft()   // the task is going ahead: the field was holding it meanwhile
+                    submitChecked(text)
+                }
+            }
             return
         }
         if Settings.shared.live && (setupWindow.isOpen || ownNormalWindowOpen) {
