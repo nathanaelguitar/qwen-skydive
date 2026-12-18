@@ -58,9 +58,12 @@ final class Settings {
     }
     /// The user has seen and accepted where screen clips are sent. The built-in
     /// default address is never used for uploads until they do.
+    /// Tied to the exact address that was tested: any other address is unconfirmed.
     var endpointConfirmed: Bool {
-        get { defaults.bool(forKey: "endpointConfirmed") }
-        set { defaults.set(newValue, forKey: "endpointConfirmed") }
+        defaults.string(forKey: "confirmedEndpoint") == endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    func confirmEndpoint() {
+        defaults.set(endpoint.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "confirmedEndpoint")
     }
     var setupDone: Bool {
         get { defaults.bool(forKey: "setupDone") }

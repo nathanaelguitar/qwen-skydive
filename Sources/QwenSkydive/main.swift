@@ -319,12 +319,7 @@ final class AgentLoop {
         while running && !interrupted {
             // Acting without a working Esc-twice stop is not allowed, even if it
             // was lost mid-run (Input Monitoring revoked, tap disabled).
-            if config.live && !killSwitchHealthy {
-                interrupt()
-                present(status: "need_input", points: [], telemetry: "",
-                        message: "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again.", seconds: 6)
-                break
-            }
+            if killSwitchLost() { break }
             // A held button (drag, open menu) means the user is still in control.
             if config.live && NSEvent.pressedMouseButtons != 0 {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
@@ -424,6 +419,9 @@ final class AgentLoop {
                 // The user grabbed the mouse while this answer was in flight:
                 // drop it and re-plan from fresh video once they let go.
                 if Date() < pausedUntil { continue }
+                // Seconds may have passed since the last check (model reply,
+                // countdown): re-validate right before acting.
+                if killSwitchLost() { break }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
                 let actions = Task { await executor.execute(response.actions) }
@@ -433,7 +431,24 @@ final class AgentLoop {
             }
         }
 
+        if let why = stopReason {
+            stopReason = nil
+            conclude(status: 1, hudStatus: "need_input", message: why)
+            return
+        }
         finish(status: "done", message: "Stopped.")
+    }
+
+    /// Why the loop ended on its own; shown instead of a plain "Stopped.".
+    private var stopReason: String?
+
+    /// True (and the run is ended with an explanation) when a live run has
+    /// lost its Esc-twice stop.
+    private func killSwitchLost() -> Bool {
+        guard config.live, !killSwitchHealthy else { return false }
+        stopReason = "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again."
+        interrupt()
+        return true
     }
 
     private var lastStatus = "acting"
@@ -470,6 +485,7 @@ final class AgentLoop {
                 if interrupted || !running || Task.isCancelled { return false }
             }
         }
+        if killSwitchLost() { return false }
         present(status: "acting", points: [], telemetry: "", message: reason)
         return true
     }
@@ -493,6 +509,11 @@ final class AgentLoop {
             if on { self?.voice?.start() } else { self?.voice?.stop() }
         }
         self.panel = panel
+        // Every way of quitting (⌘Q, menu bar, relaunch) saves a pending API key.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                               object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Settings.shared.persistAPIKey() }
+        }
         hud.usePanel(bottomY: panel.pillBottomY)
 
         // Menu bar item: show the panel, stop the agent, quit.
@@ -580,7 +601,7 @@ final class AgentLoop {
         }
         if !Settings.shared.endpointConfirmed {
             present(status: "need_input", points: [], telemetry: "",
-                    message: "I send clips of your screen to the model server. Confirm it in Settings → Model first.", seconds: 8)
+                    message: "I send clips of your screen to the model server. In Settings → Model, press Test connection to confirm this address.", seconds: 8)
             showSetup(firstRun: false)
             return
         }

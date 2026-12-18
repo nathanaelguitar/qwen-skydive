@@ -10,7 +10,6 @@ final class SetupModel {
     var endpoint: String {
         didSet {
             Settings.shared.endpoint = endpoint
-            Settings.shared.endpointConfirmed = true
             connection = .unknown
             testGeneration += 1
             // The key belongs to the address: show the one saved for this server.
@@ -73,7 +72,6 @@ final class SetupModel {
             return
         }
         connection = .testing
-        Settings.shared.endpointConfirmed = true
         let generation = testGeneration
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         comps?.path = "/v1/models"
@@ -86,6 +84,8 @@ final class SetupModel {
             let (_, response) = try await URLSession.shared.data(for: request)
             guard generation == testGeneration else { return }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // A server that answers at this exact address is the one the user chose.
+            if (200..<300).contains(code) { Settings.shared.confirmEndpoint() }
             connection = (200..<300).contains(code) ? .ok
                 : .failed(code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code).")
         } catch {
@@ -374,8 +374,8 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             task.arguments = Array(CommandLine.arguments.dropFirst())
         } else { return }
         // Only quit once the replacement really started.
-        guard (try? task.run()) != nil else { return }
         Settings.shared.persistAPIKey()
+        guard (try? task.run()) != nil else { return }
         exit(0)
     }
 }
