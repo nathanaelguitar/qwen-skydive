@@ -117,6 +117,13 @@ final class SetupModel {
         // can never overwrite the result (or the approval) of a newer one.
         testGeneration += 1
         let generation = testGeneration
+        // Another running copy may have changed the shared address since this window
+        // loaded: the key and address tested must be the ones shown here.
+        guard Settings.shared.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            connection = .failed("The server address was changed elsewhere. Close and reopen Settings.")
+            return
+        }
         let testedAddress = Settings.shared.endpoint
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         // Keep any reverse-proxy prefix: .../basalt/v1/chat/completions is

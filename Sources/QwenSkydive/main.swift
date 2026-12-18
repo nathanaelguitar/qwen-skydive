@@ -462,8 +462,16 @@ final class AgentLoop {
             do {
                 clip = try await recorder.captureClip()
                 plannedChanges = recorder.snapshotChangeCount
+                clipFailures = 0
             } catch {
                 print("skydive: clip failed — \(error)")
+                clipFailures += 1
+                // Capture that never yields a usable clip must end the run, not spin.
+                if clipFailures >= 6 {
+                    stopReason = "I can’t get a usable view of the screen, so I stopped. Check Screen Recording, then try again."
+                    interrupt()
+                    break
+                }
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 continue
             }
@@ -607,6 +615,7 @@ final class AgentLoop {
     private var plannedFront: pid_t?
     private var plannedAt = Date.distantPast
     private var plannedInterruptions = 0
+    private var clipFailures = 0
     /// recorder.significantChangeCount when the plan's clip was captured.
     private var plannedChanges = 0
     /// When a batch was dropped because another app came to the front: planning must
@@ -952,6 +961,7 @@ final class AgentLoop {
         DragHelper.shared.hide()   // the permission card must never sit under a running task
         stopReason = nil   // a reason left by an earlier session must not leak into this one
         frontDroppedAt = nil
+        clipFailures = 0
         stalledSwitchRetries = 0
         sessionReady = false
         pendingSteering = []
