@@ -88,6 +88,8 @@ final class Settings {
         set { defaults.set(newValue, forKey: "setupDone") }
     }
     private var keyCache: [String: String] = [:]
+    /// The last Keychain save or removal was refused (shown in Settings).
+    private(set) var keychainFailed = false
 
     /// scheme://host:port of the saved address. A key belongs to one origin and
     /// is never offered to another server.
@@ -113,7 +115,9 @@ final class Settings {
     }
     /// Writes the current key to the Keychain (debounced by the caller).
     func persistAPIKey() {
-        for (o, key) in keyCache where o != "invalid" { Keychain.write("apiKey:" + o, key) }
+        var ok = true
+        for (o, key) in keyCache where o != "invalid" { if !Keychain.write("apiKey:" + o, key) { ok = false } }
+        keychainFailed = !ok
     }
 
     var launchAtLogin: Bool {
@@ -181,11 +185,20 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func write(_ account: String, _ value: String) {
+    /// Returns false when the Keychain refused the change.
+    @discardableResult
+    static func write(_ account: String, _ value: String) -> Bool {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: service,
                                    kSecAttrAccount as String: account]
-        guard !value.isEmpty else { SecItemDelete(base as CFDictionary); return }
+        guard !value.isEmpty else {
+            let deleted = SecItemDelete(base as CFDictionary)
+            if deleted != errSecSuccess && deleted != errSecItemNotFound {
+                FileHandle.standardError.write(Data("skydive: could not remove the API key from the Keychain.\n".utf8))
+                return false
+            }
+            return true
+        }
         let data = Data(value.utf8)
         // Update in place so a failed write never destroys the saved key.
         let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
@@ -194,9 +207,12 @@ enum Keychain {
             add[kSecValueData as String] = data
             if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
                 FileHandle.standardError.write(Data("skydive: could not save the API key to the Keychain.\n".utf8))
+                return false
             }
         } else if status != errSecSuccess {
             FileHandle.standardError.write(Data("skydive: could not update the API key in the Keychain.\n".utf8))
+            return false
         }
+        return true
     }
 }

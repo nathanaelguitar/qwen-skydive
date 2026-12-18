@@ -282,6 +282,10 @@ struct SetupView: View {
             TextField("Model", text: $model.model)
             SecureField("API key (optional)", text: $model.apiKey)
         } footer: {
+            if Settings.shared.keychainFailed {
+                Label("The Keychain refused to save or remove the key. Allow access in Keychain Access, or the old key may come back after a restart.",
+                      systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.caption)
+            }
             if model.keyOverPlainHTTP {
                 Label("This address uses plain http, so the key is sent unencrypted. Fine on a private network like Tailscale; avoid it otherwise.",
                       systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
@@ -342,6 +346,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
     /// Installs the app menu (⌘V, ⌘C… in the panel's text field) without opening Settings.
     func prepareMenu() {
+        Self.aboutHandler = { [weak self] in self?.beforeShow() }
         Self.installMainMenu(settings: { [weak self] in self?.show(firstRun: false) })
     }
     /// Runs before the window appears, whichever route opened it.
@@ -349,6 +354,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
     func show(firstRun: Bool) {
         beforeShow()
+        Self.aboutHandler = { [weak self] in self?.beforeShow() }
         NSApp.setActivationPolicy(.regular)
         Self.installMainMenu(settings: { [weak self] in self?.show(firstRun: false) })
         if let window {
@@ -387,6 +393,13 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     private static var menuInstalled = false
     private static var settingsHandler: () -> Void = {}
     @objc private static func openSettingsFromMenu() { settingsHandler() }
+    /// The About panel is one of our windows the model cannot see, so it follows
+    /// the same rule as Settings: a live run stops before it appears.
+    nonisolated(unsafe) static var aboutHandler: () -> Void = {}
+    @objc private static func openAboutFromMenu() {
+        aboutHandler()
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
 
     /// App, Edit and Window menus. Edit matters: without it ⌘V does nothing
     /// in the text fields.
@@ -398,7 +411,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
 
         let appItem = NSMenuItem(); main.addItem(appItem)
         let app = NSMenu(); appItem.submenu = app
-        app.addItem(withTitle: "About Qwen Skydive", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let about = NSMenuItem(title: "About Qwen Skydive", action: #selector(SetupWindow.openAboutFromMenu), keyEquivalent: "")
+        about.target = SetupWindow.self
+        app.addItem(about)
         app.addItem(.separator())
         let prefs = NSMenuItem(title: "Settings…", action: #selector(SetupWindow.openSettingsFromMenu), keyEquivalent: ",")
         prefs.target = SetupWindow.self

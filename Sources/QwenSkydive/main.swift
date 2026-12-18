@@ -325,7 +325,7 @@ final class AgentLoop {
                          message: "Settings changed while I was starting. Try again.")
                 return
             }
-            if config.live && setupWindow.isOpen {
+            if config.live && (setupWindow.isOpen || ownNormalWindowOpen) {
                 conclude(status: 1, hudStatus: "need_input",
                          message: "Close Settings first, then I can act on your screen.")
                 return
@@ -510,6 +510,10 @@ final class AgentLoop {
     /// Bumped whenever the user takes over; a reply planned before that is dropped.
     private var planEpoch = 0
     private var menuTracking = false
+    /// Any ordinary window of ours (Settings, About) is on screen; the model cannot see it.
+    private var ownNormalWindowOpen: Bool {
+        NSApp.windows.contains { $0.isVisible && $0.level == .normal && $0.canBecomeKey }
+    }
     private var observedLive = Settings.shared.live
     /// False from submit until the new session's conversation is seeded.
     private var sessionReady = false
@@ -677,6 +681,8 @@ final class AgentLoop {
                 if !self.running && Settings.shared.live != self.observedLive {
                     self.voice?.stop()
                     self.panel?.setMic(false)
+                    // A task typed under the old mode must not run under the new one.
+                    self.panel?.clearDraft()
                 }
                 self.observedLive = Settings.shared.live
                 self.panel?.setLive(self.running ? self.config.live : Settings.shared.live)
@@ -743,7 +749,7 @@ final class AgentLoop {
             showSetup(firstRun: false)
             return
         }
-        if Settings.shared.live && setupWindow.isOpen {
+        if Settings.shared.live && (setupWindow.isOpen || ownNormalWindowOpen) {
             present(status: "need_input", points: [], telemetry: "",
                     message: "Close Settings first, then I can act on your screen.", seconds: 6)
             return
