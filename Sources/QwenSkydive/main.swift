@@ -1057,7 +1057,11 @@ final class AgentLoop {
         if !Settings.shared.endpointConfirmed {
             // Check the server for the user (the same request as Test connection, no screen
             // content), then carry on with their goal; only a real problem opens Settings.
-            if verifyingServer { panel?.restoreDraft(text); return }
+            if verifyingServer {
+                // The goal already waiting keeps its place; a second phrase must not replace it.
+                present(status: "starting", points: [], telemetry: "", message: "Still checking the model server…", seconds: 3)
+                return
+            }
             verifyingServer = true
             let generation = verifyGeneration
             let liveAtStart = Settings.shared.live
@@ -1072,7 +1076,7 @@ final class AgentLoop {
                     return
                 }
                 if let problem {
-                    panel?.restoreDraft(text)
+                    // The field already holds the task (the user's edits, if any, are theirs to keep).
                     present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 8)
                     showSetup(firstRun: false, pane: .model)
                 } else if !running {
