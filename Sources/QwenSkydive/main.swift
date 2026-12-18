@@ -539,6 +539,9 @@ final class AgentLoop {
         // The model's text is bounded and flattened so the timer and the way to
         // cancel are always visible after it.
         let clean = String(reason.replacingOccurrences(of: "\n", with: " ").prefix(70))
+        // The step was planned for this app: if another one comes to the front
+        // while the countdown runs (⌘Tab, a click), the answer no longer applies.
+        let frontAtStart = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for remaining in stride(from: 3, through: 1, by: -1) {
             present(status: "need_input", points: [], telemetry: "",
                     message: "About to \(clean.prefix(1).lowercased() + clean.dropFirst()) in \(remaining)… move the mouse or press Esc twice to cancel.",
@@ -552,6 +555,10 @@ final class AgentLoop {
                     return false
                 }
                 if interrupted || !running || Task.isCancelled { return false }
+                if let frontAtStart, NSWorkspace.shared.frontmostApplication?.processIdentifier != frontAtStart {
+                    interrupt()
+                    return false
+                }
             }
         }
         if killSwitchLost() { return false }
@@ -801,7 +808,7 @@ final class AgentLoop {
     private func installTakeoverMonitor() {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
                                            .scrollWheel, .leftMouseDown, .rightMouseDown,
-                                           .otherMouseDown, .otherMouseDragged]
+                                           .otherMouseDown, .otherMouseDragged, .keyDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
             // Input the agent posted carries a marker; only real input counts.
             if SyntheticEvent.isOurs(event.cgEvent) { return }
@@ -993,9 +1000,12 @@ if CommandLine.arguments.contains("--probe-server") {
     func value(after flag: String) -> String? {
         args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
     }
+    // An environment key belongs to the configured server: never hand it to a
+    // server chosen with --endpoint; that needs an explicit --api-key.
+    let inheritedKey = args.contains("--endpoint") ? nil : ProcessInfo.processInfo.environment["BASALT_API_KEY"]
     exit(await SelfTest.probeServer(endpoint: endpoint,
                                     model: value(after: "--model") ?? Config.defaultModel,
-                                    apiKey: value(after: "--api-key") ?? ProcessInfo.processInfo.environment["BASALT_API_KEY"]))
+                                    apiKey: value(after: "--api-key") ?? inheritedKey))
 }
 
 if CommandLine.arguments.contains("--selftest") {

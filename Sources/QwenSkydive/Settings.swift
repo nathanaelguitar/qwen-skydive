@@ -49,6 +49,13 @@ final class Settings {
                 // Keep nothing confirmed and refuse to run until the address is fixed,
                 // so the old server can never receive clips under the new input.
                 addressHasCredentials = true
+                // Typing "https://user" before the "@" already saved a prefix of the
+                // password: put the last confirmed address (or the default) back.
+                if let good = defaults.string(forKey: "confirmedEndpoint") {
+                    defaults.set(good, forKey: "endpoint")
+                } else {
+                    defaults.removeObject(forKey: "endpoint")
+                }
                 defaults.removeObject(forKey: "confirmedEndpoint")
                 post()
                 return
