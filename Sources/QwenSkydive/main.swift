@@ -671,10 +671,12 @@ final class AgentLoop {
     /// ScreenCaptureKit sends nothing while a screen is static, so silence alone cannot tell a
     /// stalled stream from a quiet page. After a long silence the capture is restarted (a live
     /// stream delivers a frame at once) and the plan is dropped; only repeated restarts stop the run.
-    private func captureStalled() -> Bool {
+    /// `at` is when the plan being acted on was made: silence that only began while the model
+    /// was thinking (a slow reply on a static screen) is not a stall of that plan.
+    private func captureStalled(at reference: Date = Date()) -> Bool {
         guard config.live, sessionReady, !restartingCapture else { return false }
         let last = [recorder.latestFrameDate, recorder.latestStreamSignalDate].compactMap { $0 }.max()
-        guard let last, Date().timeIntervalSince(last) > 30 else { return false }
+        guard let last, reference.timeIntervalSince(last) > 30 else { return false }
         captureRestarts += 1
         if captureRestarts > 3 {
             stopReason = "I stopped seeing your screen, so I stopped. Check Screen Recording, then try again."
@@ -712,7 +714,7 @@ final class AgentLoop {
     private func liveActionBlocked() -> Bool {
         if killSwitchLost() { return true }
         if settingsDrifted() { return true }
-        if captureStalled() || restartingCapture || capturePlanInvalid { return true }
+        if captureStalled(at: plannedAt) || restartingCapture || capturePlanInvalid { return true }
         // The user may have grabbed the mouse or a modifier since the loop last looked;
         // the takeover monitor cancels asynchronously, so check directly too.
         if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
@@ -758,7 +760,7 @@ final class AgentLoop {
                 if followsOwnInput && !afterConfirm { self.plannedChanges = self.recorder.significantChangeCount }
                 // A first action (or one after a passive wait) must still match the screen the
                 // plan was made from: a page that finished loading or a dialog is a new target.
-                if self.config.live && !followsOwnInput && !afterConfirm
+                if self.config.live && (!followsOwnInput || afterConfirm)
                     && self.recorder.significantChangeCount != self.plannedChanges {
                     self.client.injectUserText("(The screen changed while you were planning, so your remaining actions were not run. Plan again from the new screen.)")
                     self.staleReplans += 1
@@ -834,6 +836,10 @@ final class AgentLoop {
     private func setUpPanelMode() {
         let panel = ControlPanel(live: config.live)
         panel.onSubmit = { [weak self] text in self?.submit(text) }
+        panel.onDismiss = { [weak self] in
+            // Closing the panel withdraws a goal that is still waiting on the server check.
+            if self?.verifyingServer == true { self?.verifyGeneration += 1 }
+        }
         panel.onStop = { [weak self] in self?.interrupt() }
         panel.onMic = { [weak self] on in
             if on { self?.voice?.start() } else { self?.voice?.stop() }
@@ -853,6 +859,7 @@ final class AgentLoop {
             MainActor.assumeIsolated {
                 self?.voice?.stop()
                 self?.panel?.setMic(false)
+                if self?.verifyingServer == true { self?.verifyGeneration += 1 }
                 // Hidden means the HUD and the countdown are hidden too: a
                 // running task must not keep acting where nobody can see it.
                 if let self, self.running {

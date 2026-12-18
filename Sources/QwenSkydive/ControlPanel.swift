@@ -221,8 +221,11 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.orderFrontRegardless()
     }
 
+    /// Called whenever the panel is dismissed: a goal still waiting on a server check is dropped.
+    var onDismiss: () -> Void = {}
     func hide() {
         panel.orderOut(nil)
+        onDismiss()
         // A hidden panel must not keep listening.
         if micOn { setMic(false); onMic(false) }
     }
