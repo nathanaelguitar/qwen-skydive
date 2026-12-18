@@ -246,6 +246,10 @@ final class AgentLoop {
     }
 
     func run() async {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.frontChangedAt = Date() }
+        }
         H264ClipEncoder.removeLeftoverClips(olderThan: 600)   // from an earlier crash or quit
         installConfirmHandler()
         let mode = config.live ? "LIVE" : "DRY-RUN (pass --live to act)"
@@ -668,10 +672,6 @@ final class AgentLoop {
         }
         self.panel = panel
         // Every way of quitting (⌘Q, menu bar, relaunch) saves a pending API key.
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.frontChangedAt = Date() }
-        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Settings.shared.persistAPIKey() }

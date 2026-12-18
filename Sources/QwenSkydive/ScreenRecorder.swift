@@ -105,7 +105,6 @@ final class H264ClipEncoder: @unchecked Sendable {
     init(width: Int, height: Int, fps: Double) throws {
         self.outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("qwen-skydive-\(UUID().uuidString).mp4")
-        Self.inFlightLock.lock(); Self.inFlight.insert(outputURL); Self.inFlightLock.unlock()
         do {
             writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         } catch {
@@ -139,7 +138,11 @@ final class H264ClipEncoder: @unchecked Sendable {
                 kCVPixelBufferPixelFormatTypeKey as String:
                     Int(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
             ])
+        // Tracked only once setup succeeded: a throwing init never reaches deinit,
+        // so nothing it tracked could be released.
+        Self.track(outputURL)
     }
+    private static func track(_ url: URL) { inFlightLock.withLock { _ = inFlight.insert(url) } }
 
     func start() throws {
         guard writer.startWriting() else { throw EncoderError.writerSetup }
