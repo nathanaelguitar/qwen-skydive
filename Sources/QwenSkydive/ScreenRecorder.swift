@@ -71,6 +71,16 @@ final class H264ClipEncoder: @unchecked Sendable {
 
     /// Removes this app's leftover clip files (quit mid-encode, crash). Only files
     /// named qwen-skydive-*.mp4 that are at least `olderThan` seconds old.
+    /// Clips this process is encoding right now (a quit must not leave them behind,
+    /// and must not touch another process's files).
+    nonisolated(unsafe) private static var inFlight = Set<URL>()
+    private static let inFlightLock = NSLock()
+    private static func untrack(_ url: URL) { inFlightLock.withLock { _ = inFlight.remove(url) } }
+    static func removeOwnInFlightClips() {
+        inFlightLock.lock(); let mine = inFlight; inFlight.removeAll(); inFlightLock.unlock()
+        for url in mine { try? FileManager.default.removeItem(at: url) }
+    }
+
     static func removeLeftoverClips(olderThan seconds: TimeInterval) {
         let dir = FileManager.default.temporaryDirectory
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -83,6 +93,7 @@ final class H264ClipEncoder: @unchecked Sendable {
     init(width: Int, height: Int, fps: Double) throws {
         self.outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("qwen-skydive-\(UUID().uuidString).mp4")
+        Self.inFlightLock.lock(); Self.inFlight.insert(outputURL); Self.inFlightLock.unlock()
         do {
             writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         } catch {
@@ -153,7 +164,10 @@ final class H264ClipEncoder: @unchecked Sendable {
                 }
             }
         }
-        defer { try? FileManager.default.removeItem(at: outputURL) }
+        defer {
+            try? FileManager.default.removeItem(at: outputURL)
+            Self.untrack(outputURL)
+        }
         return try Data(contentsOf: outputURL)
     }
 }

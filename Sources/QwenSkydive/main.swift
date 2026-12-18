@@ -573,6 +573,8 @@ final class AgentLoop {
             interrupt()
             return true
         }
+        // Live actions need a known target: an unidentifiable front app is a stale plan.
+        if config.live && (plannedFront == nil || NSWorkspace.shared.frontmostApplication == nil) { return true }
         if let planned = plannedFront,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != planned {
             // The model's history already lists these actions as sent: say they were not run.
@@ -604,6 +606,7 @@ final class AgentLoop {
         // The app that was in front when the screen was captured for this plan,
         // not when the reply came back.
         let frontAtStart = plannedFront
+        if config.live && (frontAtStart == nil || NSWorkspace.shared.frontmostApplication == nil) { return false }
         for remaining in stride(from: 3, through: 1, by: -1) {
             present(status: "need_input", points: [], telemetry: "",
                     message: "About to \(clean.prefix(1).lowercased() + clean.dropFirst()) in \(remaining)… move the mouse or press Esc twice to cancel.",
@@ -711,7 +714,7 @@ final class AgentLoop {
         actions.quit = { [weak self] in
             self?.interrupt()
             Settings.shared.persistAPIKey()
-            H264ClipEncoder.removeLeftoverClips(olderThan: 0)   // a clip being encoded right now
+            H264ClipEncoder.removeOwnInFlightClips()   // a clip being encoded right now
             exit(0)
         }
         menuActions = actions
@@ -741,6 +744,7 @@ final class AgentLoop {
                 // replaced: a changed address or key ends the run.
                 if self.running && self.sessionReady,
                    Settings.shared.endpointProblem != nil
+                    || !Settings.shared.endpointConfirmed
                     || Settings.shared.endpointURL != self.config.endpoint
                     || (Settings.shared.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)) != (self.config.apiKey ?? "") {
                     self.stopReason = "The server settings changed, so I stopped. Start the task again."

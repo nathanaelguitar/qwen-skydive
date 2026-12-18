@@ -106,9 +106,10 @@ final class SetupModel {
             connection = .failed(problem)
             return
         }
-        // The earlier approval stands only if this fresh test also succeeds.
-        Settings.shared.revokeConfirmation()
         connection = .testing
+        // Each test gets its own generation, so an older request that finishes later
+        // can never overwrite the result (or the approval) of a newer one.
+        testGeneration += 1
         let generation = testGeneration
         let testedAddress = Settings.shared.endpoint
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -140,14 +141,17 @@ final class SetupModel {
                 !list.isEmpty && list.allSatisfy { ($0 as? [String: Any])?["id"] is String }
             } ?? false
             if (200..<300).contains(code) && !isModelList {
+                Settings.shared.revokeConfirmation()
                 connection = .failed("That address answered, but it doesn’t look like a model server.")
                 return
             }
             if (200..<300).contains(code) { Settings.shared.confirmEndpoint(tested: testedAddress) }
+            else { Settings.shared.revokeConfirmation() }
             connection = (200..<300).contains(code) ? .ok
                 : .failed(code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code).")
         } catch {
             guard generation == testGeneration else { return }
+            Settings.shared.revokeConfirmation()
             connection = .failed("Can’t reach \(url.host() ?? "the server"). Is the Spark on and Tailscale connected?")
         }
     }

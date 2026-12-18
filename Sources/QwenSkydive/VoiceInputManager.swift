@@ -167,7 +167,14 @@ public final class VoiceInputManager {
         // The recognised phrase is delivered through a main-actor task queued by
         // onSteering; restart after it, or a failed restart (which switches the mic
         // off) could make that phrase be discarded.
-        if ended { Task { @MainActor [weak self] in self?.restartIfWanted() } }
+        if ended {
+            let generation = startGeneration
+            Task { @MainActor [weak self] in
+                // Still the same recognition session and mic cycle when it runs?
+                guard let self, session == self.session, generation == self.startGeneration else { return }
+                self.restartIfWanted()
+            }
+        }
     }
 
     private func restartIfWanted() {
