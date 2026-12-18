@@ -44,7 +44,21 @@ final class SetupModel {
     }
     var live: Bool { didSet { Settings.shared.live = live } }
     var hotkey: HotkeyChoice { didSet { Settings.shared.hotkey = hotkey } }
-    var launchAtLogin: Bool { didSet { Settings.shared.launchAtLogin = launchAtLogin } }
+    var launchAtLogin: Bool {
+        didSet {
+            guard launchAtLogin != oldValue else { return }
+            Settings.shared.launchAtLogin = launchAtLogin
+            // Show what macOS actually did, not what was asked for.
+            let actual = Settings.shared.launchAtLogin
+            if actual != launchAtLogin {
+                launchAtLogin = actual
+                loginNote = "Couldn’t change Open at login. macOS may need your approval in System Settings → General → Login Items."
+            } else {
+                loginNote = nil
+            }
+        }
+    }
+    var loginNote: String?
     var granted: [Permission: Bool] = [:]
     var connection: ConnectionState = .unknown
 
@@ -202,6 +216,10 @@ struct SetupView: View {
         }
         Section {
             Toggle("Open at login", isOn: $model.launchAtLogin)
+            if let note = model.loginNote {
+                Text(note).font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -300,6 +318,11 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     var onClose: () -> Void = {}
     /// Open until actually closed: a minimised window can be restored from the Dock.
     var isOpen: Bool { window != nil }
+
+    /// Installs the app menu (⌘V, ⌘C… in the panel's text field) without opening Settings.
+    func prepareMenu() {
+        Self.installMainMenu(settings: { [weak self] in self?.show(firstRun: false) })
+    }
     /// Runs before the window appears, whichever route opened it.
     var beforeShow: () -> Void = {}
 

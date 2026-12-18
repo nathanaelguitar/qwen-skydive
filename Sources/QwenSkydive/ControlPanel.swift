@@ -232,6 +232,9 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         let passThrough = running && live
         panel.ignoresMouseEvents = passThrough
         view.stopButton.isHidden = !running || passThrough
+        // The mic button cannot be reached safely either (a click would fall
+        // through to the app below), so it is hidden too.
+        view.micButton.isHidden = passThrough
         view.closeButton.isHidden = running
         if running { releaseFocus() }
         view.setPlaceholder(passThrough ? "Working… Esc twice to stop"

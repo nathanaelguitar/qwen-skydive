@@ -25,6 +25,7 @@ func parseCLI() -> CLIOptions {
     var live = false
     var voice = false
     var overridesGiven = false
+    var goalGiven = false
 
     let args = Array(CommandLine.arguments.dropFirst())
     var i = 0
@@ -53,6 +54,7 @@ func parseCLI() -> CLIOptions {
         switch arg {
         case "--goal":
             goal = requiredValue("--goal")
+            goalGiven = true
         case "--endpoint":
             let v = requiredValue("--endpoint")
             // URL(string:) accepts nearly anything, so insist on an http(s)
@@ -98,6 +100,11 @@ func parseCLI() -> CLIOptions {
         }
     }
 
+    if goalGiven && goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        FileHandle.standardError.write(Data("skydive: --goal was given but is empty.\n".utf8))
+        printUsage()
+        exit(2)
+    }
     if goal.isEmpty && overridesGiven {
         FileHandle.standardError.write(Data(
             "skydive: --endpoint, --model, --api-key, --fps, --reasoning and --live only apply with --goal. In app mode set them in Settings.\n".utf8))
@@ -228,6 +235,7 @@ final class AgentLoop {
         if panelMode {
             // Every way of opening Settings (menu bar, ⌘, …) stops a live run first.
             setupWindow.beforeShow = { [weak self] in self?.stopLiveRunForSettings() }
+            setupWindow.prepareMenu()
             setUpPanelMode()
             return
         }
