@@ -319,6 +319,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         FileHandle.standardError.write(Data("skydive: capture stream stopped: \(error.localizedDescription)\n".utf8))
+        // Only the stream in use counts; its frames are stale from here on.
+        let wasActive = stateLock.withLock { activeStream === stream }
+        if wasActive { captureQueue.async { [self] in resetCaptureState() } }
     }
 
     // MARK: Frame pipeline (capture queue only)
@@ -394,6 +397,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     /// Assembles the last 1.0-1.5 s of frames into an in-memory H.264 MP4.
+    /// False once the capture stream has stopped or failed: nothing on screen is current.
+    public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil } }
+
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
         var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)

@@ -65,10 +65,14 @@ final class Settings {
             // not reach UserDefaults: save only a complete address, i.e. one whose
             // host part has no ":" that is not a numeric port.
             let t = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let schemeEnd = t.range(of: "://") {
-                let authority = t[schemeEnd.upperBound...].prefix { $0 != "/" && $0 != "?" && $0 != "#" }
-                if !authority.hasPrefix("["), let colon = authority.lastIndex(of: ":"),
-                   Int(authority[authority.index(after: colon)...]) == nil || authority.filter({ $0 == ":" }).count > 1 {
+            // Only a complete chat address is saved; anything shorter (including
+            // "https://alice:1234", which looks like host:port) stays in the field.
+            if !t.isEmpty {
+                let complete = URL(string: t).map {
+                    ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host() != nil
+                        && $0.path.hasSuffix("/chat/completions")
+                } ?? false
+                if !complete {
                     // Unusable as typed and not saved: block use and testing until it is
                     // a complete address, so the previous server is never used by mistake.
                     incompleteAddress = true
@@ -173,7 +177,7 @@ final class Settings {
 
     var endpointProblem: String? {
         if incompleteAddress {
-            return "The server address isn’t complete: the port after the colon must be a number."
+            return "The server address isn’t complete yet. It should look like http://host:8000/v1/chat/completions."
         }
         if addressHasCredentials {
             return "Remove the username and password from the server address and use the API key field instead."

@@ -394,6 +394,11 @@ final class AgentLoop {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
             }
+            if !recorder.isCaptureAlive {
+                stopReason = "Screen capture stopped, so I stopped. Check Screen Recording, then try again."
+                interrupt()
+                break
+            }
             let clip: Data
             do {
                 clip = try await recorder.captureClip()
@@ -481,6 +486,10 @@ final class AgentLoop {
                 // Seconds may have passed since the last check (model reply,
                 // countdown): re-validate right before acting.
                 if killSwitchLost() { break }
+                // The plan was made from the screen of one app; if another came to the
+                // front while the model thought (a dialog, a notification), re-plan.
+                if let planned = plannedFront,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier != planned { continue }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
                 let actions = Task { await executor.execute(response.actions) }
@@ -535,6 +544,7 @@ final class AgentLoop {
     /// Preview or live as it was when the goal was submitted; never upgraded later.
     private var submittedLive = false
     private var submittedEndpoint: URL?
+    private var observedEndpoint: URL? = Settings.shared.endpointURL
     private var plannedFront: pid_t?
     /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
     private var modifiersHeld: Bool {
@@ -713,6 +723,13 @@ final class AgentLoop {
                     // A task typed under the old mode must not run under the new one.
                     self.panel?.clearDraft()
                 }
+                // A phrase spoken for the old server must not start work on a new one.
+                if !self.running && Settings.shared.endpointURL != self.observedEndpoint {
+                    self.voice?.stop()
+                    self.panel?.setMic(false)
+                    self.panel?.clearDraft()
+                }
+                self.observedEndpoint = Settings.shared.endpointURL
                 self.observedLive = Settings.shared.live
                 self.panel?.setLive(self.running ? self.config.live : Settings.shared.live)
             }
