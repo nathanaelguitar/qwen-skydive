@@ -647,6 +647,7 @@ final class AgentLoop {
             || Settings.shared.endpointURL != config.endpoint
             || Settings.shared.endpointProblem != nil
             || !Settings.shared.endpointConfirmed   // another copy's failed test revoked approval
+            || Settings.shared.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) != (config.apiKey ?? "")
         guard changed else { return false }
         stopReason = "The settings changed elsewhere, so I stopped. Start the task again."
         interrupt()
@@ -945,6 +946,9 @@ final class AgentLoop {
     private func submitChecked(_ text: String) {
         if running { injectSteering(text); return }
         guard panelMode else { return }
+        // Any rejection below gives the typed task back instead of losing it.
+        var started = false
+        defer { if !started && !running { panel?.restoreDraft(text) } }
         // The panel shows the mode last announced in this copy. If the shared setting moved
         // since (another running copy), the user has not seen what they are about to run.
         if Settings.shared.endpointURL != observedEndpoint {
@@ -1004,6 +1008,7 @@ final class AgentLoop {
             showSetup(firstRun: false)
             return
         }
+        started = true
         currentGoal = text
         submittedLive = Settings.shared.live
         submittedEndpoint = Settings.shared.endpointURL
