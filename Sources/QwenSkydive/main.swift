@@ -461,7 +461,7 @@ final class AgentLoop {
             let clip: Data
             do {
                 clip = try await recorder.captureClip()
-                plannedChanges = recorder.significantChangeCount
+                plannedChanges = recorder.snapshotChangeCount
             } catch {
                 print("skydive: clip failed — \(error)")
                 try? await Task.sleep(nanoseconds: 500_000_000)

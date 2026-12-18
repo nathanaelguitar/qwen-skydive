@@ -471,6 +471,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// readings can be compared to see whether the screen moved in between).
     public var significantChangeCount: Int { stateLock.withLock { significantChanges } }
     private var significantChanges = 0
+    private var snapshotChanges = 0
+    /// significantChangeCount at the moment the last clip's frames were snapshotted.
+    public var snapshotChangeCount: Int { stateLock.withLock { snapshotChanges } }
 
     // MARK: Trigger + clip assembly (agent loop)
 
@@ -507,6 +510,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
         var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
+        // The change counter as it was when these frames were taken (encoding takes
+        // time; changes during it are not in the video).
+        stateLock.withLock { snapshotChanges = significantChanges }
         if frames.count < 2 {
             // Static screen with nothing delivered inside the window: reuse
             // the last frame so the heartbeat still reports the screen. A
