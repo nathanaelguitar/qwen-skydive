@@ -544,17 +544,17 @@ final class AgentLoop {
             present(status: response.status.rawValue,
                     points: response.actions.compactMap { $0.point2D },
                     telemetry: latencyTelemetry ?? "",
-                    message: response.thought)
+                    message: response.shown)
             print("[\(response.status.rawValue)] \(response.thought)")
 
             switch response.status {
             case .done:
                 print("skydive: goal reported done.")
-                finish(status: "done", message: response.thought)
+                finish(status: "done", message: response.shown)
                 return
             case .needInput:
                 print("skydive: blocked on user input — stopping. Re-run with more context in --goal.")
-                finish(status: "need_input", message: response.thought)
+                finish(status: "need_input", message: response.shown)
                 return
             case .acting:
                 // The user grabbed the mouse while this answer was in flight:
