@@ -177,6 +177,10 @@ final class SetupModel {
     }
 }
 
+extension Notification.Name {
+    static let skydiveSelectPane = Notification.Name("skydiveSelectPane")
+}
+
 enum Pane: String, CaseIterable, Identifiable {
     case general, permissions, model, about
     var id: String { rawValue }
@@ -239,6 +243,9 @@ struct SetupView: View {
             .navigationTitle(pane.title)
         }
         .frame(width: 780, height: 540)
+        .onReceive(NotificationCenter.default.publisher(for: .skydiveSelectPane)) { note in
+            if let p = note.object as? Pane { pane = p }
+        }
         .task {
             while !Task.isCancelled {
                 model.refresh()
@@ -384,7 +391,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     /// Runs before the window appears, whichever route opened it.
     var beforeShow: () -> Void = {}
 
-    func show(firstRun: Bool) {
+    func show(firstRun: Bool, pane: Pane? = nil) {
         beforeShow()
         Self.aboutHandler = { [weak self] in self?.beforeShow() }
         NSApp.setActivationPolicy(.regular)
@@ -392,9 +399,10 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         if let window {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
+            if let pane { NotificationCenter.default.post(name: .skydiveSelectPane, object: pane) }
             return
         }
-        let initial: Pane = Permission.allRequiredGranted ? .general : .permissions
+        let initial: Pane = pane ?? (Permission.allRequiredGranted ? .general : .permissions)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 540),
                               styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                               backing: .buffered, defer: false)

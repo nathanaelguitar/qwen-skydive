@@ -909,11 +909,11 @@ final class AgentLoop {
         if running && config.live { interrupt() }
     }
 
-    private func showSetup(firstRun: Bool) {
+    private func showSetup(firstRun: Bool, pane: Pane? = nil) {
         // The model cannot see this app's windows, so the agent must never be
         // able to click while Settings is open.
         if running && config.live { interrupt() }
-        setupWindow.show(firstRun: firstRun)
+        setupWindow.show(firstRun: firstRun, pane: pane)
     }
 
     /// Starts whatever was waiting on a permission: the Esc×2 stop and the
@@ -975,13 +975,13 @@ final class AgentLoop {
         }
         if let problem = Settings.shared.endpointProblem {
             present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 6)
-            showSetup(firstRun: false)
+            showSetup(firstRun: false, pane: .model)
             return
         }
         if !Settings.shared.endpointConfirmed {
             present(status: "need_input", points: [], telemetry: "",
                     message: "I send clips of your screen to the model server. In Settings → Model, press Test connection to confirm this address.", seconds: 8)
-            showSetup(firstRun: false)
+            showSetup(firstRun: false, pane: .model)
             return
         }
         if Settings.shared.live && (setupWindow.isOpen || ownNormalWindowOpen) {
