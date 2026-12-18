@@ -54,12 +54,14 @@ public final class VoiceInputManager {
         // re-enters the actor to do the work.
         SFSpeechRecognizer.requestAuthorization { @Sendable status in
             Task { @MainActor in
+                // A callback from an earlier on/off cycle is stale whatever it
+                // says: it must neither start listening nor report a failure.
+                guard generation == self.startGeneration, self.wantsListening else { return }
                 guard status == .authorized else {
                     self.report("skydive: speech recognition not authorized (\(status.rawValue)) — voice steering off.")
                     return
                 }
-                // Ignore a callback from an earlier on/off cycle of the mic.
-                guard generation == self.startGeneration, let recognizer = self.recognizer else { return }
+                guard let recognizer = self.recognizer else { return }
                 self.beginListening(with: recognizer)
             }
         }
@@ -98,13 +100,13 @@ public final class VoiceInputManager {
         let generation = startGeneration
         AVAudioApplication.requestRecordPermission { @Sendable granted in
             Task { @MainActor in
+                // The mic may have been switched off while the permission prompt was up.
+                guard generation == self.startGeneration, self.wantsListening else { return }
                 guard granted else {
                     self.report("skydive: microphone permission denied — voice steering off.")
                     return
                 }
-                // The mic may have been switched off while the permission prompt was up.
-                guard generation == self.startGeneration, self.wantsListening, !self.isListening,
-                      let recognizer = self.recognizer else { return }
+                guard !self.isListening, let recognizer = self.recognizer else { return }
                 self.runRecognition(with: recognizer)
             }
         }

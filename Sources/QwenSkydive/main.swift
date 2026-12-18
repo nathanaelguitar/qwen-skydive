@@ -940,6 +940,20 @@ setlinebuf(stdout)
 
 if CommandLine.arguments.contains("--probe-server") {
     let args = CommandLine.arguments
+    // Strict arguments: anything unknown (or a flag without a value) is an
+    // error, so a typo like --endpoint=… can never send a key to the default server.
+    do {
+        let known: Set<String> = ["--endpoint", "--model", "--api-key"]
+        var i = 1
+        while i < args.count {
+            if args[i] == "--probe-server" { i += 1; continue }
+            guard known.contains(args[i]), args.indices.contains(i + 1) else {
+                FileHandle.standardError.write(Data("probe: unsupported or incomplete argument \(args[i]). Use --endpoint URL, --model NAME, --api-key KEY.\n".utf8))
+                exit(2)
+            }
+            i += 2
+        }
+    }
     func validProbeURL(_ text: String?) -> URL? {
         guard let text, let u = URL(string: text),
               ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host() != nil else { return nil }

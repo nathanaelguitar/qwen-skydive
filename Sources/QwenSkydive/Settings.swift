@@ -45,7 +45,15 @@ final class Settings {
             // A username/password inside the address would be saved in plain
             // preferences. Keys belong in the API key field (Keychain).
             if let u = URL(string: newValue.trimmingCharacters(in: .whitespacesAndNewlines)),
-               u.user != nil || u.password != nil { post(); return }
+               u.user != nil || u.password != nil {
+                // Keep nothing confirmed and refuse to run until the address is fixed,
+                // so the old server can never receive clips under the new input.
+                addressHasCredentials = true
+                defaults.removeObject(forKey: "confirmedEndpoint")
+                post()
+                return
+            }
+            addressHasCredentials = false
             defaults.set(newValue, forKey: "endpoint"); post()
         }
     }
@@ -124,7 +132,13 @@ final class Settings {
     }
 
     /// Why the saved server address can't be used, or nil when it is fine.
+    /// True while the address being edited holds a username/password.
+    private(set) var addressHasCredentials = false
+
     var endpointProblem: String? {
+        if addressHasCredentials {
+            return "Remove the username and password from the server address and use the API key field instead."
+        }
         guard let url = endpointURL else { return "The server address in Settings isn’t a valid http(s) address." }
         // Clips are posted to this exact address, so it must be the chat endpoint.
         if !url.path.lowercased().hasSuffix("/chat/completions") {
