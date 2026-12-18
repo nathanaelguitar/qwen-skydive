@@ -174,7 +174,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Last frame seen, kept so a static screen can still produce a clip.
     private var lastTargetBuffer: CVPixelBuffer?
     /// Only true between start() and stop(); samples outside that are dropped.
-    private var accepting = false
+    private var activeStream: SCStream?
 
     public enum RecorderError: Error, CustomStringConvertible {
         case noDisplay
@@ -216,7 +216,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         stateLock.lock()
         lastTargetBuffer = nil
         previousLuma = nil
-        accepting = false
+        activeStream = nil
         significantSinceLastSend = false
         lastSendDate = Date.distantPast
         stateLock.unlock()
@@ -269,16 +269,26 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
         let newStream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
-        try await newStream.startCapture()
+        // Active before capture starts, so the very first frame is kept; a
+        // failed start rolls it back.
+        stateLock.withLock { activeStream = newStream }
+        do {
+            try await newStream.startCapture()
+        } catch {
+            stateLock.withLock { activeStream = nil }
+            throw error
+        }
         stream = newStream
-        stateLock.withLock { accepting = true }
     }
 
     public func stop() async {
         guard let stream else { return }
         self.stream = nil
-        stateLock.withLock { accepting = false }
+        stateLock.withLock { activeStream = nil }
         try? await stream.stopCapture()
+        // Let any sample already being processed finish, then clear, so nothing
+        // from this stream can land in the next session.
+        captureQueue.sync {}
         resetCaptureState()
     }
 
@@ -286,8 +296,8 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     public nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
-        stateLock.lock(); let open = accepting; stateLock.unlock()
-        guard open else { return }
+        stateLock.lock(); let current = activeStream; stateLock.unlock()
+        guard current === stream else { return }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
         // a settled screen still has a clip to send.

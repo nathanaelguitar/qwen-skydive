@@ -7,7 +7,18 @@ enum ConnectionState: Equatable {
 
 @MainActor @Observable
 final class SetupModel {
-    var endpoint: String { didSet { Settings.shared.endpoint = endpoint; connection = .unknown } }
+    var endpoint: String {
+        didSet {
+            Settings.shared.endpoint = endpoint
+            connection = .unknown
+            testGeneration += 1
+            // The key belongs to the address: show the one saved for this server.
+            let scoped = Settings.shared.apiKey
+            if scoped != apiKey { apiKey = scoped }
+        }
+    }
+    /// Bumped on every edit so a slow connection test cannot overwrite a newer state.
+    private var testGeneration = 0
     var model: String { didSet { Settings.shared.model = model } }
     var apiKey: String {
         didSet {
@@ -15,6 +26,7 @@ final class SetupModel {
             // for typing to pause.
             Settings.shared.apiKey = apiKey
             connection = .unknown
+            testGeneration += 1
             keyWrite?.cancel()
             keyWrite = Task {
                 try? await Task.sleep(nanoseconds: 600_000_000)
@@ -60,6 +72,7 @@ final class SetupModel {
             return
         }
         connection = .testing
+        let generation = testGeneration
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         comps?.path = "/v1/models"
         comps?.query = nil
@@ -69,10 +82,12 @@ final class SetupModel {
         if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
+            guard generation == testGeneration else { return }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             connection = (200..<300).contains(code) ? .ok
                 : .failed(code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code).")
         } catch {
+            guard generation == testGeneration else { return }
             connection = .failed("Can’t reach \(url.host() ?? "the server"). Is the Spark on and Tailscale connected?")
         }
     }
@@ -260,6 +275,7 @@ struct SetupView: View {
 final class SetupWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     var onClose: () -> Void = {}
+    var isOpen: Bool { window?.isVisible == true }
 
     func show(firstRun: Bool) {
         NSApp.setActivationPolicy(.regular)

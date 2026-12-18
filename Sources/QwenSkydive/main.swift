@@ -268,6 +268,16 @@ final class AgentLoop {
             client = BasaltClient(config: config)
             executor = ActionExecutor(config: config)
             installConfirmHandler()
+            if config.live != submittedLive {
+                conclude(status: 1, hudStatus: "need_input",
+                         message: "Settings changed while I was starting. Try again.")
+                return
+            }
+            if config.live && setupWindow.isOpen {
+                conclude(status: 1, hudStatus: "need_input",
+                         message: "Close Settings first, then I can act on your screen.")
+                return
+            }
             // Permissions can change during the wait above; live control needs
             // both Accessibility and the working Esc-twice stop.
             if config.live && (!AXIsProcessTrusted() || !killSwitchOn) {
@@ -405,6 +415,8 @@ final class AgentLoop {
     private var failedRequests = 0
     /// Bumped whenever the user takes over; a reply planned before that is dropped.
     private var planEpoch = 0
+    /// Preview or live as it was when the goal was submitted; never upgraded later.
+    private var submittedLive = false
     private var recorderStop: Task<Void, Never>?
 
     /// Wires the "about to do something irreversible" countdown into the executor.
@@ -500,6 +512,9 @@ final class AgentLoop {
     private var menuActions: MenuActions?
 
     private func showSetup(firstRun: Bool) {
+        // The model cannot see this app's windows, so the agent must never be
+        // able to click while Settings is open.
+        if running && config.live { interrupt() }
         setupWindow.show(firstRun: firstRun)
     }
 
@@ -524,6 +539,11 @@ final class AgentLoop {
             showSetup(firstRun: false)
             return
         }
+        if Settings.shared.live && setupWindow.isOpen {
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "Close Settings first, then I can act on your screen.", seconds: 6)
+            return
+        }
         if Settings.shared.live && !AXIsProcessTrusted() {
             present(status: "need_input", points: [], telemetry: "",
                     message: "Allow Accessibility first so I can click and type for you.", seconds: 6)
@@ -539,6 +559,7 @@ final class AgentLoop {
             return
         }
         currentGoal = text
+        submittedLive = Settings.shared.live
         // Set up front so a Stop pressed while the session is still starting
         // is kept, not wiped by the session's own initialisation.
         running = true

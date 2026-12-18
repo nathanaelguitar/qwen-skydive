@@ -60,16 +60,28 @@ final class Settings {
         get { defaults.bool(forKey: "setupDone") }
         set { defaults.set(newValue, forKey: "setupDone") }
     }
-    private var keyCache: String?
+    private var keyCache: [String: String] = [:]
+
+    /// scheme://host:port of the saved address. A key belongs to one origin and
+    /// is never offered to another server.
+    private var origin: String {
+        guard let u = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = u.scheme?.lowercased(), let host = u.host?.lowercased() else { return "invalid" }
+        return "\(scheme)://\(host):\(u.port.map(String.init) ?? "")"
+    }
     /// The current key. Held in memory the moment it changes, so a task started
     /// right after an edit never sends the old key to the new server.
     var apiKey: String {
-        get { keyCache ?? Keychain.read("apiKey") ?? "" }
-        set { keyCache = newValue; post() }
+        get {
+            let o = origin
+            if let cached = keyCache[o] { return cached }
+            return Keychain.read("apiKey:" + o) ?? ""
+        }
+        set { keyCache[origin] = newValue; post() }
     }
     /// Writes the current key to the Keychain (debounced by the caller).
     func persistAPIKey() {
-        if let keyCache { Keychain.write("apiKey", keyCache) }
+        for (o, key) in keyCache where o != "invalid" { Keychain.write("apiKey:" + o, key) }
     }
 
     var launchAtLogin: Bool {
