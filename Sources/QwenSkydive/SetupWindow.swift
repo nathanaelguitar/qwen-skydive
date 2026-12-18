@@ -161,17 +161,17 @@ final class SetupModel {
                 !list.isEmpty && list.allSatisfy { ($0 as? [String: Any])?["id"] is String }
             } ?? false
             if (200..<300).contains(code) && !isModelList {
-                Settings.shared.revokeConfirmation()
+                Settings.shared.revokeConfirmation(tested: testedAddress)
                 connection = .failed("That address answered, but it doesn’t look like a model server.")
                 return
             }
             if (200..<300).contains(code) { Settings.shared.confirmEndpoint(tested: testedAddress) }
-            else { Settings.shared.revokeConfirmation() }
+            else { Settings.shared.revokeConfirmation(tested: testedAddress) }
             connection = (200..<300).contains(code) ? .ok
                 : .failed(code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code).")
         } catch {
             guard generation == testGeneration else { return }
-            Settings.shared.revokeConfirmation()
+            Settings.shared.revokeConfirmation(tested: testedAddress)
             connection = .failed("Can’t reach \(url.host() ?? "the server"). Is the Spark on and Tailscale connected?")
         }
     }

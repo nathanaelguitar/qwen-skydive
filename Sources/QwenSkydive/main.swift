@@ -481,6 +481,9 @@ final class AgentLoop {
             // fresh request and wait on it.
             if interrupted { break }
             if epoch != planEpoch || Date() < pausedUntil { continue }
+            // The shared settings may have moved (another running copy) during the waits and
+            // the encode above: check right before the clip leaves this Mac.
+            if settingsDrifted() { break }
 
             let request = Task<AgentResponse, Error> {
                 try await client.send(videoBase64: clip.base64EncodedString()) { seconds, tokens in

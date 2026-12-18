@@ -107,7 +107,13 @@ final class Settings {
     /// Confirms `tested` only if it is still the saved address, so a slow test
     /// can never approve an address that was changed in the meantime.
     /// A failed test: the address is no longer approved (stops a run that is using it).
-    func revokeConfirmation() { defaults.removeObject(forKey: "confirmedEndpoint"); post() }
+    func revokeConfirmation(tested: String) {
+        // Only the approval of the address that failed: a late failure for server A must
+        // not remove the approval another copy just gave server B.
+        let t = tested.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard defaults.string(forKey: "confirmedEndpoint") == t || defaults.string(forKey: "confirmedEndpoint") == nil else { return }
+        defaults.removeObject(forKey: "confirmedEndpoint"); post()
+    }
     func confirmEndpoint(tested: String) {
         let t = tested.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
