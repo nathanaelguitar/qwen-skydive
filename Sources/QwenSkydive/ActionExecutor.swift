@@ -70,9 +70,14 @@ public final class ActionExecutor: @unchecked Sendable {
     /// Returns false when the user cancelled during the countdown.
     public var confirmHandler: (@Sendable (String) async -> Bool)?
 
+    /// Asked before every live action; false means stop the batch now (the
+    /// Esc-twice stop was lost). Set by the agent loop.
+    public var mayContinue: (@Sendable () async -> Bool)?
+
     public func execute(_ actions: [AgentAction]) async {
         for action in actions {
             if isCancelled || Task.isCancelled { return }
+            if config.live, let mayContinue, !(await mayContinue()) { return }
             if config.live, let reason = action.confirm, !reason.isEmpty, let confirmHandler {
                 guard await confirmHandler(reason), !isCancelled, !Task.isCancelled else { return }
             }

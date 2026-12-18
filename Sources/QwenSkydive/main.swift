@@ -271,6 +271,11 @@ final class AgentLoop {
                 conclude(status: 1, hudStatus: "need_input", message: problem)
                 return
             }
+            if !Settings.shared.endpointConfirmed {
+                conclude(status: 1, hudStatus: "need_input",
+                         message: "The model server address changed. Press Test connection in Settings → Model to confirm it.")
+                return
+            }
             // Pick up whatever the user changed in Settings since last time.
             config = Settings.shared.makeConfig(goal: currentGoal)
             client = BasaltClient(config: config)
@@ -461,6 +466,9 @@ final class AgentLoop {
 
     /// Wires the "about to do something irreversible" countdown into the executor.
     private func installConfirmHandler() {
+        executor.mayContinue = { [weak self] in
+            await MainActor.run { !(self?.killSwitchLost() ?? true) }
+        }
         executor.confirmHandler = { [weak self] reason in
             guard let self else { return true }
             return await self.confirmCountdown(reason)
@@ -774,9 +782,16 @@ setlinebuf(stdout)
 
 if CommandLine.arguments.contains("--probe-server") {
     let args = CommandLine.arguments
-    let endpoint = args.firstIndex(of: "--endpoint").flatMap { args.indices.contains($0 + 1) ? URL(string: args[$0 + 1]) : nil }
-        ?? ProcessInfo.processInfo.environment["BASALT_ENDPOINT"].flatMap(URL.init(string:))
+    var endpoint = ProcessInfo.processInfo.environment["BASALT_ENDPOINT"].flatMap(URL.init(string:))
         ?? Config.defaultEndpoint
+    if let i = args.firstIndex(of: "--endpoint") {
+        guard args.indices.contains(i + 1), let u = URL(string: args[i + 1]),
+              ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host() != nil else {
+            FileHandle.standardError.write(Data("probe: --endpoint needs a valid http(s) address.\n".utf8))
+            exit(2)
+        }
+        endpoint = u
+    }
     func value(after flag: String) -> String? {
         args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
     }

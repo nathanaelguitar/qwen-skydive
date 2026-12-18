@@ -73,6 +73,7 @@ final class SetupModel {
         }
         connection = .testing
         let generation = testGeneration
+        let testedAddress = Settings.shared.endpoint
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         comps?.path = "/v1/models"
         comps?.query = nil
@@ -85,7 +86,7 @@ final class SetupModel {
             guard generation == testGeneration else { return }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             // A server that answers at this exact address is the one the user chose.
-            if (200..<300).contains(code) { Settings.shared.confirmEndpoint() }
+            if (200..<300).contains(code) { Settings.shared.confirmEndpoint(tested: testedAddress) }
             connection = (200..<300).contains(code) ? .ok
                 : .failed(code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code).")
         } catch {

@@ -62,8 +62,12 @@ final class Settings {
     var endpointConfirmed: Bool {
         defaults.string(forKey: "confirmedEndpoint") == endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    func confirmEndpoint() {
-        defaults.set(endpoint.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "confirmedEndpoint")
+    /// Confirms `tested` only if it is still the saved address, so a slow test
+    /// can never approve an address that was changed in the meantime.
+    func confirmEndpoint(tested: String) {
+        let t = tested.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        defaults.set(t, forKey: "confirmedEndpoint")
     }
     var setupDone: Bool {
         get { defaults.bool(forKey: "setupDone") }
