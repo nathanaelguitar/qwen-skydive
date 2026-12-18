@@ -10,6 +10,10 @@ private final class DragIconView: NSView, NSDraggingSource {
         icon?.draw(in: bounds)
     }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var isOpaque: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
         let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
         item.setDraggingFrame(bounds, contents: icon)

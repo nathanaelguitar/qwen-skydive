@@ -55,6 +55,11 @@ public final class InterruptMonitor {
             if type == .keyDown {
                 // kCGKeyboardEventKeycode (raw 9); the enum's Swift members
                 // are not exposed in this SDK, so the raw value is used.
+                // Esc presses the agent itself posted are not the user.
+                if event.getIntegerValueField(.eventSourceUnixProcessID)
+                    == Int64(ProcessInfo.processInfo.processIdentifier) {
+                    return Unmanaged.passUnretained(event)
+                }
                 let keycode = event.getIntegerValueField(CGEventField(rawValue: 9)!)
                 if keycode == 53 {   // Esc
                     Task { @MainActor in monitor.handleEsc() }

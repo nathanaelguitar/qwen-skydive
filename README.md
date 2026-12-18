@@ -32,7 +32,7 @@ ssh spark 'bash -s' < scripts/start_spark_basalt.sh
 That launches Basalt on port 8081 with the locally converted pack, int8 KV cache, dynamic vision
 and direct ple-io. It mirrors the verified launch on the box; nothing is downloaded.
 
-**2. Build and run on the Mac.**
+**2. Build and run on the Mac.** (Needs full Xcode. If `xcode-select -p` points at the Command Line Tools, prefix the commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.)
 
 ```sh
 swift build

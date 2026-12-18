@@ -206,6 +206,14 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.orderOut(nil)
     }
 
+    /// Stops being the key window while staying on screen, so keystrokes the
+    /// agent types go to the app it is driving and not into this field.
+    private func releaseFocus() {
+        panel.makeFirstResponder(nil)
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
     func toggle() {
         isVisible ? hide() : show()
     }
@@ -269,6 +277,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
             let text = view.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return true }
             view.field.stringValue = ""
+            releaseFocus()
             onSubmit(text)
             return true
         }

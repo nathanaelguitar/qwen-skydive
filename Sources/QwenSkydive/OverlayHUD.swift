@@ -9,6 +9,7 @@ public final class OverlayHUD {
     private let window: NSWindow
     private let canvas: HUDCanvas
     private var hideWorkItem: DispatchWorkItem?
+    private var generation = 0
 
     /// In panel mode the control panel is the status UI, so the HUD draws no
     /// pill and anchors the speech bubble under the panel's bottom edge.
@@ -46,6 +47,8 @@ public final class OverlayHUD {
                         telemetry: String,
                         message: String = "",
                         seconds: Double = 4.0) {
+        generation += 1
+        let mine = generation
         canvas.update(status: status, points: points, telemetry: telemetry, message: message)
         canvas.needsDisplay = true
         hideWorkItem?.cancel()
@@ -56,7 +59,11 @@ public final class OverlayHUD {
                 ctx.duration = 0.35
                 self.canvas.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
-                MainActor.assumeIsolated { self?.canvas.clear(); self?.canvas.needsDisplay = true }
+                MainActor.assumeIsolated {
+                    // A newer present() during the fade owns the canvas now.
+                    guard let self, self.generation == mine else { return }
+                    self.canvas.clear(); self.canvas.needsDisplay = true
+                }
             })
         }
         hideWorkItem = work
@@ -66,6 +73,7 @@ public final class OverlayHUD {
     /// Clears immediately (kill switch, task end).
     public func clear() {
         hideWorkItem?.cancel()
+        generation += 1
         canvas.alphaValue = 1
         canvas.clear()
         canvas.needsDisplay = true
