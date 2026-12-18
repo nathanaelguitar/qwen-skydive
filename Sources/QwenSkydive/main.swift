@@ -220,6 +220,8 @@ final class AgentLoop {
         print("skydive: endpoint \(config.endpoint.absoluteString) model \(config.model)")
 
         if panelMode {
+            // Every way of opening Settings (menu bar, ⌘, …) stops a live run first.
+            setupWindow.beforeShow = { [weak self] in self?.stopLiveRunForSettings() }
             setUpPanelMode()
             return
         }
@@ -361,8 +363,13 @@ final class AgentLoop {
                 failedRequests += 1
                 if panelMode && failedRequests >= 3 {
                     let host = config.endpoint.host() ?? "the server"
-                    finish(status: "need_input",
-                           message: "I can’t reach the model server at \(host). Check that it’s running, then try again.")
+                    let detail = "\(error)"
+                    // "request to …" means the connection itself failed; anything
+                    // else came from a server that answered.
+                    let message = detail.hasPrefix("request to")
+                        ? "I can’t reach the model server at \(host). Check that it’s running, then try again."
+                        : "The model server at \(host) answered with an error: \(detail.prefix(140)). Check the model name and API key in Settings."
+                    finish(status: "need_input", message: message)
                     return
                 }
                 present(status: "starting", points: [], telemetry: "", message: "Reconnecting to the model server…")
@@ -511,6 +518,10 @@ final class AgentLoop {
 
     private var menuActions: MenuActions?
 
+    private func stopLiveRunForSettings() {
+        if running && config.live { interrupt() }
+    }
+
     private func showSetup(firstRun: Bool) {
         // The model cannot see this app's windows, so the agent must never be
         // able to click while Settings is open.
@@ -638,6 +649,7 @@ final class AgentLoop {
     func injectSteering(_ phrase: String) {
         guard running, !interrupted else { return }
         print("[voice] steering — \(phrase)")
+        planEpoch += 1   // a reply already on its way describes the old instruction
         currentRequest?.cancel()
         currentRequest = nil
         currentActions?.cancel()
@@ -728,7 +740,9 @@ do {
     Task { @MainActor in
         await loop.run()
     }
-    app.run()
+    // The controller must live as long as the app: menu actions, timers and
+    // event taps only hold it weakly or by raw pointer.
+    withExtendedLifetime(loop) { app.run() }
 } catch {
     FileHandle.standardError.write(Data("skydive: startup failed — \(error)\n".utf8))
     exit(1)

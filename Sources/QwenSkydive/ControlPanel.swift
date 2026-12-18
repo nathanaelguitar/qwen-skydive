@@ -198,6 +198,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     func show() {
         panel.orderFrontRegardless()
+        // During a live run the agent types: the panel must not take the keys.
+        if isRunning && live { return }
         panel.makeKey()
         panel.makeFirstResponder(view.field)
     }

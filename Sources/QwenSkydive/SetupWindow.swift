@@ -276,8 +276,11 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     var onClose: () -> Void = {}
     var isOpen: Bool { window?.isVisible == true }
+    /// Runs before the window appears, whichever route opened it.
+    var beforeShow: () -> Void = {}
 
     func show(firstRun: Bool) {
+        beforeShow()
         NSApp.setActivationPolicy(.regular)
         Self.installMainMenu(settings: { [weak self] in self?.show(firstRun: false) })
         if let window {
