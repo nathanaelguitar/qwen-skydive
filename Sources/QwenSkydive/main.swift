@@ -135,6 +135,8 @@ final class MenuActions: NSObject {
     var show: () -> Void = {}
     var stop: () -> Void = {}
     var quit: () -> Void = {}
+    var settings: () -> Void = {}
+    @objc func doSettings() { settings() }
     @objc func doShow() { show() }
     @objc func doStop() { stop() }
     @objc func doQuit() { quit() }
@@ -151,10 +153,10 @@ final class MenuActions: NSObject {
 /// says done/need_input, the kill switch fires, or the run is stopped.
 @MainActor
 final class AgentLoop {
-    private let config: Config
-    private let client: BasaltClient
+    private var config: Config
+    private var client: BasaltClient
     private let recorder: ScreenRecorder
-    private let executor: ActionExecutor
+    private var executor: ActionExecutor
     private let hud: OverlayHUD
     private let monitor: InterruptMonitor
     private var voice: VoiceInputManager?
@@ -173,15 +175,17 @@ final class AgentLoop {
     private var eventMonitors: [Any] = []
 
     init(options: CLIOptions) throws {
-        config = Config(
-            endpoint: options.endpoint,
-            apiKey: options.apiKey,
-            model: options.model,
-            goal: options.goal,
-            fps: options.fps,
-            reasoning: options.reasoning,
-            live: options.live
-        )
+        config = options.goal.isEmpty
+            ? Settings.shared.makeConfig(goal: "")
+            : Config(
+                endpoint: options.endpoint,
+                apiKey: options.apiKey,
+                model: options.model,
+                goal: options.goal,
+                fps: options.fps,
+                reasoning: options.reasoning,
+                live: options.live
+            )
         panelMode = options.goal.isEmpty
         currentGoal = options.goal
         client = BasaltClient(config: config)
@@ -207,6 +211,10 @@ final class AgentLoop {
         }
         print("skydive: endpoint \(config.endpoint.absoluteString) model \(config.model)")
 
+        if panelMode {
+            setUpPanelMode()
+            return
+        }
         let killSwitchInstalled = monitor.start()
         if !killSwitchInstalled {
             if config.live {
@@ -229,18 +237,21 @@ final class AgentLoop {
         }
         killSwitchOn = killSwitchInstalled
         if config.live { installTakeoverMonitor() }
-        if panelMode {
-            setUpPanelMode()
-            return
-        }
         await runSession()
     }
 
     /// One goal's worth of work: capture, ask, act, until the model says
     /// done or needs input, or the user stops it.
     private func runSession() async {
+        if panelMode {
+            // Pick up whatever the user changed in Settings since last time.
+            config = Settings.shared.makeConfig(goal: currentGoal)
+            client = BasaltClient(config: config)
+            executor = ActionExecutor(config: config)
+        }
         running = true
         interrupted = false
+        failedRequests = 0
         executor.rearm()
         lastStatus = "acting"
         client.seed(goal: currentGoal)
@@ -253,7 +264,9 @@ final class AgentLoop {
             try await recorder.start()
         } catch {
             print("skydive: \(error)")
-            conclude(status: 1, message: "I need Screen Recording permission (System Settings → Privacy & Security).")
+            conclude(status: 1, hudStatus: "need_input",
+                     message: "I need Screen Recording permission to see your screen. Allow it in setup, then try again.")
+            if panelMode { Permission.screenRecording.request(); showSetup(firstRun: false) }
             return
         }
 
@@ -303,6 +316,14 @@ final class AgentLoop {
                 currentRequest = nil
                 if interrupted { continue }
                 print("skydive: request failed — \(error)")
+                failedRequests += 1
+                if panelMode && failedRequests >= 3 {
+                    let host = config.endpoint.host() ?? "the server"
+                    finish(status: "need_input",
+                           message: "I can’t reach the model server at \(host). Check that it’s running, then try again.")
+                    return
+                }
+                present(status: "starting", points: [], telemetry: "", message: "Reconnecting to the model server…")
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 continue
             }
@@ -342,6 +363,10 @@ final class AgentLoop {
     }
 
     private var lastStatus = "acting"
+    private var failedRequests = 0
+    private let setupWindow = SetupWindow()
+    private let hotkeys = HotkeyMonitor()
+    private var permissionTimer: Timer?
 
     // MARK: Panel mode (Skydive-style app)
 
@@ -365,34 +390,56 @@ final class AgentLoop {
         let actions = MenuActions()
         actions.show = { [weak self] in self?.panel?.show() }
         actions.stop = { [weak self] in self?.interrupt() }
+        actions.settings = { [weak self] in self?.showSetup(firstRun: false) }
         actions.quit = { [weak self] in self?.interrupt(); exit(0) }
         menuActions = actions
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Skydive")
         let menu = NSMenu()
-        menu.addItem(actions.item("Show Skydive  (⌃Space)", #selector(MenuActions.doShow)))
+        menu.addItem(actions.item("Show Skydive", #selector(MenuActions.doShow)))
         menu.addItem(actions.item("Stop", #selector(MenuActions.doStop)))
         menu.addItem(.separator())
+        menu.addItem(actions.item("Settings…", #selector(MenuActions.doSettings)))
         menu.addItem(actions.item("Quit", #selector(MenuActions.doQuit)))
         item.menu = menu
         statusItem = item
 
-        // Ctrl+Space shows/hides the panel, or stops a running session.
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-            guard Self.isHotkey(event) else { return }
-            Task { @MainActor in self?.hotkey() }
-        }) { eventMonitors.append(global) }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-            guard Self.isHotkey(event) else { return event }
-            Task { @MainActor in self?.hotkey() }
-            return nil
-        }) { eventMonitors.append(local) }
+        // Shortcut (fn / ⌘Space / ⌃Space) shows the panel, or stops a running
+        // session. Permissions can arrive at any time, so keep retrying quietly.
+        hotkeys.choice = Settings.shared.hotkey
+        hotkeys.onTrigger = { [weak self] in self?.hotkey() }
+        installTakeoverMonitor()
+        NotificationCenter.default.addObserver(forName: Settings.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.hotkeys.choice = Settings.shared.hotkey
+                self?.panel?.setLive(Settings.shared.live)
+            }
+        }
+        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.retryPermissionDependentParts() }
+        }
+        permissionTimer = timer
+        retryPermissionDependentParts()
+        if !Settings.shared.setupDone || !Permission.allRequiredGranted {
+            showSetup(firstRun: !Settings.shared.setupDone)
+        }
 
         panel.show()
-        print("skydive: panel ready — type or talk a task. Ctrl+Space shows/hides it, Esc twice stops.")
+        print("skydive: panel ready — type or talk a task. \(Settings.shared.hotkey.label) shows/hides it, Esc twice stops.")
     }
 
     private var menuActions: MenuActions?
+
+    private func showSetup(firstRun: Bool) {
+        setupWindow.show(firstRun: firstRun)
+    }
+
+    /// Starts whatever was waiting on a permission: the Esc×2 stop and the
+    /// shortcut. Cheap to call repeatedly.
+    private func retryPermissionDependentParts() {
+        if !killSwitchOn, CGPreflightListenEventAccess() { killSwitchOn = monitor.start() }
+        if !hotkeys.isActive { hotkeys.start() }
+    }
 
     private func hotkey() {
         if running { interrupt() } else { panel?.toggle() }
@@ -403,6 +450,13 @@ final class AgentLoop {
     private func submit(_ text: String) {
         if running { injectSteering(text); return }
         guard panelMode else { return }
+        if Settings.shared.live && !killSwitchOn {
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "Allow Input Monitoring first so Esc twice can always stop me.", seconds: 6)
+            Permission.inputMonitoring.request()
+            showSetup(firstRun: false)
+            return
+        }
         currentGoal = text
         running = true
         panel?.setRunning(true)
@@ -424,7 +478,7 @@ final class AgentLoop {
     }
 
     private func userTookOver() {
-        guard running, !interrupted else { return }
+        guard running, !interrupted, config.live else { return }
         // Events we just posted ourselves are not the user.
         if executor.postedRecently(within: 0.35) { return }
         let alreadyPaused = Date() < pausedUntil

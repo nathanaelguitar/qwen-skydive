@@ -82,6 +82,7 @@ enum SelfTest {
             }
         }
 
+        failures.append(contentsOf: fnTapFailures())
         print("selftest: clip \(bytes.count) bytes, duration \(String(format: "%.3f", duration))s, track \(Int(size.width))x\(Int(size.height)), \(sampleTimes.count) samples, codec \(codec)")
         if failures.isEmpty {
             print("selftest: OK — encoder produces a valid timed H.264 clip")
@@ -147,5 +148,35 @@ enum SelfTest {
             }
         }
         return buffer
+    }
+
+    /// The fn-tap shortcut logic: a quick lone press counts; a hold, a combo
+    /// with another key or modifier, or a stray release does not.
+    static func fnTapFailures() -> [String] {
+        var failures: [String] = []
+        func check(_ name: String, _ got: Bool, _ want: Bool) {
+            if got != want { failures.append("fn tap: \(name) gave \(got), wanted \(want)") }
+        }
+        var d = FnTapDetector()
+        _ = d.flagsChanged(fnDown: true, otherModifiers: false, at: 0)
+        check("quick lone tap", d.flagsChanged(fnDown: false, otherModifiers: false, at: 0.2), true)
+        d = FnTapDetector()
+        _ = d.flagsChanged(fnDown: true, otherModifiers: false, at: 0)
+        check("long hold", d.flagsChanged(fnDown: false, otherModifiers: false, at: 0.9), false)
+        d = FnTapDetector()
+        _ = d.flagsChanged(fnDown: true, otherModifiers: false, at: 0)
+        d.keyPressed()
+        check("fn+key combo", d.flagsChanged(fnDown: false, otherModifiers: false, at: 0.2), false)
+        d = FnTapDetector()
+        _ = d.flagsChanged(fnDown: true, otherModifiers: true, at: 0)
+        check("fn+modifier", d.flagsChanged(fnDown: false, otherModifiers: false, at: 0.2), false)
+        d = FnTapDetector()
+        check("release with no press", d.flagsChanged(fnDown: false, otherModifiers: false, at: 1), false)
+        d = FnTapDetector()
+        _ = d.flagsChanged(fnDown: true, otherModifiers: false, at: 0)
+        _ = d.flagsChanged(fnDown: false, otherModifiers: false, at: 0.1)
+        _ = d.flagsChanged(fnDown: true, otherModifiers: false, at: 5)
+        check("second tap works", d.flagsChanged(fnDown: false, otherModifiers: false, at: 5.1), true)
+        return failures
     }
 }

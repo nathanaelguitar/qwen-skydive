@@ -27,12 +27,12 @@ final class PanelView: NSView {
         if let layer = pill.layer {
             layer.backgroundColor = NSColor(white: 0.09, alpha: 0.94).cgColor
             layer.cornerRadius = Self.pillHeight / 2
-            layer.borderWidth = 1.5
-            layer.borderColor = NSColor.systemBlue.withAlphaComponent(0.9).cgColor
-            layer.shadowColor = NSColor.systemBlue.cgColor
-            layer.shadowOpacity = 0.55
-            layer.shadowRadius = 12
-            layer.shadowOffset = .zero
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = 0.4
+            layer.shadowRadius = 14
+            layer.shadowOffset = CGSize(width: 0, height: -4)
         }
         addSubview(pill)
 
@@ -41,7 +41,7 @@ final class PanelView: NSView {
         dot.layer?.cornerRadius = 6
         pill.addSubview(dot)
 
-        field.frame = NSRect(x: 48, y: 15, width: 300, height: 26)
+        field.frame = NSRect(x: 48, y: 15, width: 240, height: 26)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -59,8 +59,38 @@ final class PanelView: NSView {
         stopButton.layer?.cornerRadius = 16
         stopButton.isHidden = true
 
+        previewTag.frame = NSRect(x: 292, y: 19, width: 70, height: 18)
+        previewTag.isEditable = false
+        previewTag.isBordered = false
+        previewTag.drawsBackground = false
+        previewTag.alignment = .center
+        previewTag.font = .systemFont(ofSize: 10, weight: .semibold)
+        previewTag.textColor = NSColor.white.withAlphaComponent(0.55)
+        previewTag.stringValue = "PREVIEW"
+        previewTag.wantsLayer = true
+        previewTag.layer?.cornerRadius = 9
+        previewTag.layer?.borderWidth = 1
+        previewTag.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        pill.addSubview(previewTag)
+
         setPlaceholder("Talk or type")
-        setAccent(.systemBlue)
+        setIdle()
+    }
+
+    private let previewTag = NSTextField(labelWithString: "")
+
+    func setLive(_ live: Bool) { previewTag.isHidden = live }
+
+    /// Resting look: a neutral dot and hairline border, no glow.
+    func setIdle() {
+        dot.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.38).cgColor
+        dot.layer?.shadowOpacity = 0
+        pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        pill.layer?.shadowColor = NSColor.black.cgColor
+        pill.layer?.shadowOpacity = 0.4
+        pill.layer?.shadowRadius = 14
+        pill.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        dot.layer?.removeAllAnimations()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -90,8 +120,19 @@ final class PanelView: NSView {
         dot.layer?.shadowOpacity = 0.9
         dot.layer?.shadowRadius = 5
         dot.layer?.shadowOffset = .zero
-        pill.layer?.borderColor = color.withAlphaComponent(0.9).cgColor
+        pill.layer?.borderColor = color.withAlphaComponent(0.85).cgColor
         pill.layer?.shadowColor = color.cgColor
+        pill.layer?.shadowOpacity = 0.5
+        pill.layer?.shadowRadius = 12
+        pill.layer?.shadowOffset = .zero
+        dot.layer?.removeAllAnimations()
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.35
+        pulse.duration = 0.9
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        if color == .systemCyan { dot.layer?.add(pulse, forKey: "pulse") }
     }
 
     func setMicOn(_ on: Bool) {
@@ -117,7 +158,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     let view: PanelView
     private var micOn = false
     private(set) var isRunning = false
-    private let live: Bool
+    private var live: Bool
 
     /// Screen y of the pill's bottom edge, for placing the speech bubble.
     var pillBottomY: CGFloat {
@@ -173,9 +214,17 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         isRunning = running
         view.stopButton.isHidden = !running
         view.closeButton.isHidden = running
-        view.setPlaceholder(running ? "Type to steer" : (live ? "Talk or type" : "Talk or type  ·  dry run"))
-        view.setAccent(running ? .systemCyan : .systemBlue)
+        view.setPlaceholder(running ? "Type to steer" : "Talk or type")
+        view.setLive(live)
+        if running { view.setAccent(.systemCyan) } else { view.setIdle() }
     }
+
+    func setLive(_ value: Bool) {
+        live = value
+        view.setLive(value)
+    }
+
+    private var revertWork: DispatchWorkItem?
 
     /// Mirrors the agent's state: dot color and the placeholder line.
     func setStatus(_ status: String) {
@@ -186,6 +235,17 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         case "paused": view.setAccent(.systemYellow); view.setPlaceholder("Paused — you have control")
         case "starting": view.setAccent(.systemCyan); view.setPlaceholder("Connecting…")
         default: break
+        }
+        // A finished or blocked state fades back to the quiet resting look.
+        revertWork?.cancel()
+        if !isRunning, status == "done" || status == "need_input" {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.isRunning else { return }
+                self.view.setPlaceholder("Talk or type")
+                self.view.setIdle()
+            }
+            revertWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
         }
     }
 

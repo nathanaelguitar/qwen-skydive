@@ -1,0 +1,125 @@
+import Foundation
+import Security
+import ServiceManagement
+
+/// Which key summons the panel.
+enum HotkeyChoice: String, CaseIterable, Sendable {
+    case fn
+    case cmdSpace
+    case ctrlSpace
+
+    var label: String {
+        switch self {
+        case .fn: return "Tap fn (🌐)"
+        case .cmdSpace: return "⌘ Space"
+        case .ctrlSpace: return "⌃ Space"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .fn:
+            return "If the emoji picker opens, set “Press 🌐 key to” to “Do Nothing” in Keyboard settings."
+        case .cmdSpace:
+            return "Spotlight uses ⌘ Space too. Turn off its shortcut in Keyboard → Keyboard Shortcuts → Spotlight."
+        case .ctrlSpace:
+            return "Same shortcut ChatGPT’s Skydive uses; run only one of them."
+        }
+    }
+}
+
+/// User preferences, saved between launches. The API key lives in the
+/// Keychain, everything else in UserDefaults.
+@MainActor
+final class Settings {
+    static let shared = Settings()
+    static let changed = Notification.Name("QwenSkydiveSettingsChanged")
+
+    private let defaults = UserDefaults.standard
+
+    private func post() { NotificationCenter.default.post(name: Self.changed, object: nil) }
+
+    var endpoint: String {
+        get { defaults.string(forKey: "endpoint") ?? Config.defaultEndpoint.absoluteString }
+        set { defaults.set(newValue, forKey: "endpoint"); post() }
+    }
+    var model: String {
+        get { defaults.string(forKey: "model") ?? Config.defaultModel }
+        set { defaults.set(newValue, forKey: "model"); post() }
+    }
+    /// Off = preview: shows what it would do without touching the Mac.
+    var live: Bool {
+        get { defaults.bool(forKey: "live") }
+        set { defaults.set(newValue, forKey: "live"); post() }
+    }
+    var hotkey: HotkeyChoice {
+        get { HotkeyChoice(rawValue: defaults.string(forKey: "hotkey") ?? "") ?? .fn }
+        set { defaults.set(newValue.rawValue, forKey: "hotkey"); post() }
+    }
+    var setupDone: Bool {
+        get { defaults.bool(forKey: "setupDone") }
+        set { defaults.set(newValue, forKey: "setupDone") }
+    }
+    var apiKey: String {
+        get { Keychain.read("apiKey") ?? "" }
+        set { Keychain.write("apiKey", newValue); post() }
+    }
+
+    var launchAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            do {
+                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                FileHandle.standardError.write(Data("skydive: launch at login failed — \(error)\n".utf8))
+            }
+            post()
+        }
+    }
+
+    /// The endpoint as a URL, or nil when it is not a usable http(s) address.
+    var endpointURL: URL? {
+        let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = url.host(), !host.isEmpty else { return nil }
+        return url
+    }
+
+    func makeConfig(goal: String) -> Config {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Config(endpoint: endpointURL ?? Config.defaultEndpoint,
+                      apiKey: key.isEmpty ? nil : key,
+                      model: model,
+                      goal: goal,
+                      fps: 4,
+                      reasoning: .none,
+                      live: live)
+    }
+}
+
+enum Keychain {
+    private static let service = "ai.canopy.qwen-skydive"
+
+    static func read(_ account: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func write(_ account: String, _ value: String) {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                   kSecAttrService as String: service,
+                                   kSecAttrAccount as String: account]
+        SecItemDelete(base as CFDictionary)
+        guard !value.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(value.utf8)
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}

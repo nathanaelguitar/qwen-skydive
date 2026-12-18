@@ -5,7 +5,15 @@
     <key>CFBundleIdentifier</key>
     <string>ai.canopy.qwen-skydive</string>
     <key>CFBundleName</key>
-    <string>qwen-skydive</string>
+    <string>Qwen Skydive</string>
+    <key>CFBundleDisplayName</key>
+    <string>Qwen Skydive</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
     <key>CFBundleExecutable</key>
     <string>qwen-skydive</string>
     <key>CFBundlePackageType</key>
@@ -19,8 +27,8 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>qwen-skydive listens only when you pass --voice, so you can steer the agent by speaking.</string>
+    <string>Qwen Skydive listens only when you turn the microphone on in its panel, so you can tell it what to do by speaking.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>qwen-skydive transcribes your spoken steering commands on this Mac.</string>
+    <string>Qwen Skydive turns your spoken instructions into text on this Mac.</string>
 </dict>
 </plist>

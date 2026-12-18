@@ -46,20 +46,38 @@ never touches the mouse or keyboard. Read the plan in the HUD, then re-run with 
 swift run qwen-skydive --live --goal "Open the settings window and turn on dark mode"
 ```
 
-## Panel mode (Skydive-style)
-
-Run with no `--goal` and it becomes a menu bar app with a small panel at the top of the screen:
+## Install the app (no terminal needed after this)
 
 ```sh
-swift run qwen-skydive          # dry run
-swift run qwen-skydive --live   # actually act
+scripts/make_app.sh --install     # builds, signs and copies Qwen Skydive.app to ~/Applications
 ```
 
-- **Talk or type**: type a task and press Return, or tap the mic and speak it. Typing or speaking while it works steers the run.
-- **Ctrl+Space** shows or hides the panel, and stops a running task.
-- **Stop button**, **Esc twice**, or the menu bar item's Stop all stop it.
-- **Mouse takeover** (live runs): move the mouse and the agent drops its current step and pauses; it resumes about 1.5 s after you stop.
+Then open **Qwen Skydive** like any Mac app. Settings is a normal app window with a sidebar
+(General, Permissions, Model, How to use); it opens on first launch and any time from the
+menu bar icon, **Settings…**, and shows in the Dock while it is open.
+
+Permissions work the way ChatGPT's Skydive does: click **Allow…** and System Settings opens
+on the right pane while a small card with the Qwen Skydive icon floats under it. Drag the
+icon into the list, switch it on, and the card turns into a check mark and goes away.
+(Microphone uses the normal macOS prompt.)
+
+Needs full Xcode installed (the setup window is SwiftUI). The script signs with your
+"Apple Development" certificate if you have one, so macOS keeps your permissions across
+rebuilds; otherwise it signs ad hoc and you will be asked again after each rebuild.
+
+## Using it
+
+- **Summon** with the shortcut you picked (tap **fn**, **⌘ Space**, or **⌃ Space**) or the menu bar icon.
+- **Talk or type** a task and press Return, or tap the mic and speak. Typing or speaking
+  while it works steers the run.
+- **Stop** with the stop button, the shortcut, the menu bar item, or **Esc twice**.
+- **Mouse takeover**: move the mouse during a live run and it drops its current step and
+  pauses; it resumes about 1.5 s after you stop.
 - The model's one-sentence thought appears in a bubble under the panel as it works.
+- It starts in **preview mode** (shows what it would do, touches nothing) until you turn on
+  "Let Qwen Skydive click and type for me".
+
+The command-line mode still works: `qwen-skydive --goal "..." [--live]` runs one task and exits.
 
 ## Safety controls
 
