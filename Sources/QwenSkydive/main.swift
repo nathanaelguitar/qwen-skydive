@@ -50,7 +50,7 @@ func parseCLI() -> CLIOptions {
             }
             return v
         }
-        if ["--endpoint", "--model", "--api-key", "--fps", "--reasoning", "--live"].contains(arg) { overridesGiven = true }
+        if ["--endpoint", "--model", "--api-key", "--fps", "--reasoning", "--live", "--voice"].contains(arg) { overridesGiven = true }
         switch arg {
         case "--goal":
             goal = requiredValue("--goal")
@@ -107,7 +107,7 @@ func parseCLI() -> CLIOptions {
     }
     if goal.isEmpty && overridesGiven {
         FileHandle.standardError.write(Data(
-            "skydive: --endpoint, --model, --api-key, --fps, --reasoning and --live only apply with --goal. In app mode set them in Settings.\n".utf8))
+            "skydive: --endpoint, --model, --api-key, --fps, --reasoning, --live and --voice only apply with --goal. In app mode set them in Settings.\n".utf8))
         exit(2)
     }
     guard (3.0...4.0).contains(fps) else {
@@ -326,9 +326,16 @@ final class AgentLoop {
             try await recorder.start()
         } catch {
             print("skydive: \(error)")
-            conclude(status: 1, hudStatus: "need_input",
-                     message: "I need Screen Recording permission to see your screen. Allow it in setup, then try again.")
-            if panelMode { Permission.screenRecording.request(); showSetup(firstRun: false) }
+            // Only send the user to the privacy pane when permission is really
+            // missing; otherwise show what actually went wrong.
+            if CGPreflightScreenCaptureAccess() {
+                conclude(status: 1, hudStatus: "need_input",
+                         message: "I couldn’t start screen capture (\(error)). Check your display, then try again.")
+            } else {
+                conclude(status: 1, hudStatus: "need_input",
+                         message: "I need Screen Recording permission to see your screen. Allow it in setup, then try again.")
+                if panelMode { Permission.screenRecording.request(); showSetup(firstRun: false) }
+            }
             return
         }
 
@@ -537,6 +544,15 @@ final class AgentLoop {
             MainActor.assumeIsolated { Settings.shared.persistAPIKey() }
         }
         hud.usePanel(bottomY: panel.pillBottomY)
+        // ⌘H hides the whole app without going through the panel's hide():
+        // stop listening there too, so no unseen recording continues.
+        NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.voice?.stop()
+                self?.panel?.setMic(false)
+            }
+        }
         // Displays plugged in/out or resized: keep the panel and the
         // countdown bubble on the primary display, where actions happen.
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -694,7 +710,7 @@ final class AgentLoop {
 
     private func heard(_ phrase: String) {
         // A phrase finished after the mic was switched off must be ignored.
-        if panelMode, panel?.isMicOn != true { return }
+        if panelMode, panel?.isMicOn != true || panel?.isVisible != true { return }
         if panelMode {
             submit(phrase)
             // Rejected before it started (setup missing, Settings open…): stop

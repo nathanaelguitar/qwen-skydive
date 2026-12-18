@@ -51,6 +51,9 @@ final class DragHelper {
 
     func show(for permission: Permission) {
         hide()
+        // Dragging only works for a real .app; a bare executable (swift run)
+        // has nothing the privacy list can accept, so just open the pane.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         self.permission = permission
         missingTicks = 0
         finished = false
