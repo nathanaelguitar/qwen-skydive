@@ -389,6 +389,7 @@ final class AgentLoop {
             // Read before capturing: a takeover while the clip is being
             // encoded must invalidate that clip.
             let epoch = planEpoch
+            plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             guard recorder.consumeTrigger() else {
                 try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 s
                 continue
@@ -534,6 +535,7 @@ final class AgentLoop {
     /// Preview or live as it was when the goal was submitted; never upgraded later.
     private var submittedLive = false
     private var submittedEndpoint: URL?
+    private var plannedFront: pid_t?
     /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
     private var modifiersHeld: Bool {
         !NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -559,7 +561,9 @@ final class AgentLoop {
         let clean = String(reason.replacingOccurrences(of: "\n", with: " ").prefix(70))
         // The step was planned for this app: if another one comes to the front
         // while the countdown runs (⌘Tab, a click), the answer no longer applies.
-        let frontAtStart = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // The app that was in front when the screen was captured for this plan,
+        // not when the reply came back.
+        let frontAtStart = plannedFront
         for remaining in stride(from: 3, through: 1, by: -1) {
             present(status: "need_input", points: [], telemetry: "",
                     message: "About to \(clean.prefix(1).lowercased() + clean.dropFirst()) in \(remaining)… move the mouse or press Esc twice to cancel.",

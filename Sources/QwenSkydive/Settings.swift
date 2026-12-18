@@ -69,9 +69,14 @@ final class Settings {
                 let authority = t[schemeEnd.upperBound...].prefix { $0 != "/" && $0 != "?" && $0 != "#" }
                 if !authority.hasPrefix("["), let colon = authority.lastIndex(of: ":"),
                    Int(authority[authority.index(after: colon)...]) == nil || authority.filter({ $0 == ":" }).count > 1 {
+                    // Unusable as typed and not saved: block use and testing until it is
+                    // a complete address, so the previous server is never used by mistake.
+                    incompleteAddress = true
+                    defaults.removeObject(forKey: "confirmedEndpoint")
                     post(); return
                 }
             }
+            incompleteAddress = false
             defaults.set(newValue, forKey: "endpoint"); post()
         }
     }
@@ -127,7 +132,7 @@ final class Settings {
         set {
             // While the address is rejected, a key must not be filed under the
             // previously saved server.
-            guard !addressHasCredentials else { return }
+            guard !addressHasCredentials, !incompleteAddress else { return }
             keyCache[origin] = newValue; post()
         }
     }
@@ -162,9 +167,14 @@ final class Settings {
     /// True while the address being edited holds a username/password.
     private(set) var addressHasCredentials = false
     /// A reopened Settings window shows the saved address again: forget the rejected draft.
-    func resetRejectedAddress() { addressHasCredentials = false }
+    func resetRejectedAddress() { addressHasCredentials = false; incompleteAddress = false }
+    /// The address being typed has a port that is not a number yet.
+    private(set) var incompleteAddress = false
 
     var endpointProblem: String? {
+        if incompleteAddress {
+            return "The server address isn’t complete: the port after the colon must be a number."
+        }
         if addressHasCredentials {
             return "Remove the username and password from the server address and use the API key field instead."
         }
