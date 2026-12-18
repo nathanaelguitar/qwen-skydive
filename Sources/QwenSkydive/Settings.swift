@@ -140,13 +140,18 @@ final class Settings {
             // While the address is rejected, a key must not be filed under the
             // previously saved server.
             guard !addressHasCredentials, !incompleteAddress else { return }
-            keyCache[origin] = newValue; post()
+            keyCache[origin] = newValue; dirtyKeyOrigins.insert(origin); post()
         }
     }
+    /// Origins whose key was edited here and not yet written: only these are saved, so a
+    /// second running copy's newer key for another server is never overwritten.
+    private var dirtyKeyOrigins = Set<String>()
     /// Writes the current key to the Keychain (debounced by the caller).
     func persistAPIKey() {
         var ok = true
-        for (o, key) in keyCache where o != "invalid" { if !Keychain.write("apiKey:" + o, key) { ok = false } }
+        for o in dirtyKeyOrigins where o != "invalid" {
+            if Keychain.write("apiKey:" + o, keyCache[o] ?? "") { dirtyKeyOrigins.remove(o) } else { ok = false }
+        }
         keychainFailed = !ok
     }
 
