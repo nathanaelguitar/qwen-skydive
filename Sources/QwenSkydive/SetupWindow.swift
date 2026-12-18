@@ -9,7 +9,25 @@ enum ConnectionState: Equatable {
 final class SetupModel {
     var endpoint: String { didSet { Settings.shared.endpoint = endpoint; connection = .unknown } }
     var model: String { didSet { Settings.shared.model = model } }
-    var apiKey: String { didSet { Settings.shared.apiKey = apiKey; connection = .unknown } }
+    var apiKey: String {
+        didSet {
+            // Write to the Keychain once typing pauses, not on every keystroke.
+            keyWrite?.cancel()
+            keyWrite = Task { [apiKey] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard !Task.isCancelled else { return }
+                Settings.shared.apiKey = apiKey
+                connection = .unknown
+            }
+        }
+    }
+    private var keyWrite: Task<Void, Never>?
+
+    /// True when a key would travel over plain http.
+    var keyOverPlainHTTP: Bool {
+        !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
+            && URL(string: endpoint)?.scheme?.lowercased() == "http"
+    }
     var live: Bool { didSet { Settings.shared.live = live } }
     var hotkey: HotkeyChoice { didSet { Settings.shared.hotkey = hotkey } }
     var launchAtLogin: Bool { didSet { Settings.shared.launchAtLogin = launchAtLogin } }
@@ -188,6 +206,10 @@ struct SetupView: View {
             TextField("Model", text: $model.model)
             SecureField("API key (optional)", text: $model.apiKey)
         } footer: {
+            if model.keyOverPlainHTTP {
+                Label("This address uses plain http, so the key is sent unencrypted. Fine on a private network like Tailscale; avoid it otherwise.",
+                      systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
+            }
             Text("The Basalt server on your DGX Spark or any Blackwell box.")
         }
         Section {

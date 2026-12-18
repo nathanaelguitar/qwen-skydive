@@ -38,6 +38,11 @@ final class FrameRing: @unchecked Sendable {
 
     /// The most recent frame, if any. Used to keep a clip alive when the
     /// screen is static and SCStream stops delivering images.
+    func removeAll() {
+        lock.lock(); defer { lock.unlock() }
+        entries.removeAll()
+    }
+
     func latest() -> Entry? {
         lock.lock(); defer { lock.unlock() }
         return entries.last
@@ -202,7 +207,20 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     // MARK: Lifecycle
 
+    /// Forgets everything seen so far, so a new session can never plan from
+    /// the previous session's last frame.
+    private func resetCaptureState() {
+        ring.removeAll()
+        stateLock.lock()
+        lastTargetBuffer = nil
+        previousLuma = nil
+        significantSinceLastSend = false
+        lastSendDate = Date.distantPast
+        stateLock.unlock()
+    }
+
     public func start() async throws {
+        resetCaptureState()
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -256,6 +274,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         guard let stream else { return }
         self.stream = nil
         try? await stream.stopCapture()
+        resetCaptureState()
     }
 
     // MARK: SCStream delegate / output

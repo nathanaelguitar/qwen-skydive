@@ -85,6 +85,11 @@ final class Settings {
         return url
     }
 
+    /// Why the saved server address can't be used, or nil when it is fine.
+    var endpointProblem: String? {
+        endpointURL == nil ? "The server address in Settings isn’t a valid http(s) address." : nil
+    }
+
     func makeConfig(goal: String) -> Config {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         return Config(endpoint: endpointURL ?? Config.defaultEndpoint,

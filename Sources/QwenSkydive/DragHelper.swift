@@ -44,6 +44,8 @@ final class DragHelper {
     private var permission: Permission?
     private var missingTicks = 0
     private var finished = false
+    private var sawSettings = false
+    private var generation = 0
 
     private static let size = NSSize(width: 440, height: 84)
 
@@ -52,6 +54,8 @@ final class DragHelper {
         self.permission = permission
         missingTicks = 0
         finished = false
+        sawSettings = false
+        generation += 1
 
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size),
                             styleMask: [.borderless, .nonactivatingPanel],
@@ -126,15 +130,24 @@ final class DragHelper {
                 string: "✓  \(permission.title) is on.",
                 attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold),
                              .foregroundColor: NSColor.systemGreen])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.hide() }
+            let mine = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                // Only close the card that finished, not one opened since.
+                guard let self, self.generation == mine else { return }
+                self.hide()
+            }
             return
         }
-        // Gone for ~2 s means the user closed System Settings.
+        // Closed System Settings: only after we have seen it once, so a slow
+        // launch doesn't make the card vanish.
         if settingsFrame() == nil {
-            missingTicks += 1
-            if missingTicks > 5 { hide() }
+            if sawSettings {
+                missingTicks += 1
+                if missingTicks > 5 { hide() }
+            }
             return
         }
+        sawSettings = true
         missingTicks = 0
         reposition()
     }
@@ -144,8 +157,7 @@ final class DragHelper {
         guard let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
               let primary = NSScreen.screens.first else { return nil }
         var best: NSRect?
-        for w in list where (w[kCGWindowOwnerName as String] as? String) == "System Settings"
-            && (w[kCGWindowLayer as String] as? Int) == 0 {
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 && Self.isSystemSettings(w) {
             guard let b = w[kCGWindowBounds as String] as? [String: CGFloat],
                   let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
                   width > 300, height > 300 else { continue }
@@ -153,6 +165,12 @@ final class DragHelper {
             if best == nil || rect.width * rect.height > best!.width * best!.height { best = rect }
         }
         return best
+    }
+
+    /// By bundle id, since the visible name is translated on other languages.
+    private static func isSystemSettings(_ window: [String: Any]) -> Bool {
+        guard let pid = window[kCGWindowOwnerPID as String] as? Int32 else { return false }
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.systempreferences"
     }
 
     private func reposition() {

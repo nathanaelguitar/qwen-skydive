@@ -245,6 +245,13 @@ final class AgentLoop {
     /// done or needs input, or the user stops it.
     private func runSession() async {
         if panelMode {
+            // The previous session's capture must be fully stopped first.
+            await recorderStop?.value
+            recorderStop = nil
+            if let problem = Settings.shared.endpointProblem {
+                conclude(status: 1, hudStatus: "need_input", message: problem)
+                return
+            }
             // Pick up whatever the user changed in Settings since last time.
             config = Settings.shared.makeConfig(goal: currentGoal)
             client = BasaltClient(config: config)
@@ -294,6 +301,7 @@ final class AgentLoop {
             // fresh request and wait on it.
             if interrupted { break }
 
+            let epoch = planEpoch
             let request = Task<AgentResponse, Error> {
                 try await client.send(videoBase64: clip.base64EncodedString()) { seconds, tokens in
                     Task { @MainActor in
@@ -331,6 +339,13 @@ final class AgentLoop {
             }
             currentRequest = nil
             if interrupted { continue }
+            // The user took over while this was being planned: it describes a
+            // screen that may be gone. Tell the model, then plan again fresh.
+            if epoch != planEpoch {
+                client.injectUserText("(The user took control of the Mac. Ignore your last plan and plan again from the new screen.)")
+                continue
+            }
+            failedRequests = 0
 
             lastStatus = response.status.rawValue
             present(status: response.status.rawValue,
@@ -366,6 +381,9 @@ final class AgentLoop {
 
     private var lastStatus = "acting"
     private var failedRequests = 0
+    /// Bumped whenever the user takes over; a reply planned before that is dropped.
+    private var planEpoch = 0
+    private var recorderStop: Task<Void, Never>?
 
     /// Wires the "about to do something irreversible" countdown into the executor.
     private func installConfirmHandler() {
@@ -437,8 +455,11 @@ final class AgentLoop {
         installTakeoverMonitor()
         NotificationCenter.default.addObserver(forName: Settings.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.hotkeys.choice = Settings.shared.hotkey
-                self?.panel?.setLive(Settings.shared.live)
+                guard let self else { return }
+                self.hotkeys.choice = Settings.shared.hotkey
+                // Turning live off must stop a live run, not just relabel it.
+                if self.running && self.config.live && !Settings.shared.live { self.interrupt() }
+                self.panel?.setLive(self.running ? self.config.live : Settings.shared.live)
             }
         }
         let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -464,7 +485,7 @@ final class AgentLoop {
     /// shortcut. Cheap to call repeatedly.
     private func retryPermissionDependentParts() {
         if !killSwitchOn, CGPreflightListenEventAccess() { killSwitchOn = monitor.start() }
-        if !hotkeys.isActive { hotkeys.start() }
+        hotkeys.start()
     }
 
     private func hotkey() {
@@ -476,6 +497,18 @@ final class AgentLoop {
     private func submit(_ text: String) {
         if running { injectSteering(text); return }
         guard panelMode else { return }
+        if let problem = Settings.shared.endpointProblem {
+            present(status: "need_input", points: [], telemetry: "", message: problem, seconds: 6)
+            showSetup(firstRun: false)
+            return
+        }
+        if Settings.shared.live && !AXIsProcessTrusted() {
+            present(status: "need_input", points: [], telemetry: "",
+                    message: "Allow Accessibility first so I can click and type for you.", seconds: 6)
+            Permission.accessibility.request()
+            showSetup(firstRun: false)
+            return
+        }
         if Settings.shared.live && !killSwitchOn {
             present(status: "need_input", points: [], telemetry: "",
                     message: "Allow Input Monitoring first so Esc twice can always stop me.", seconds: 6)
@@ -498,18 +531,24 @@ final class AgentLoop {
     private func installTakeoverMonitor() {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
                                            .scrollWheel, .leftMouseDown, .rightMouseDown]
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
-            Task { @MainActor in self?.userTookOver() }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            // Input the agent posted carries a marker; only real input counts.
+            if SyntheticEvent.isOurs(event.cgEvent) { return }
+            let isMove = event.type == .mouseMoved
+            Task { @MainActor in self?.userTookOver(isMove: isMove) }
         }) { eventMonitors.append(monitor) }
     }
 
-    private func userTookOver() {
+    private func userTookOver(isMove: Bool) {
         guard running, !interrupted, config.live else { return }
-        // Events we just posted ourselves are not the user.
-        if executor.postedRecently(within: 0.35) { return }
+        // A cursor warp posts no marked event; ignore the few ms around one.
+        if isMove && executor.postedRecently(within: 0.06) { return }
         let alreadyPaused = Date() < pausedUntil
         pausedUntil = Date().addingTimeInterval(1.5)
         guard !alreadyPaused else { return }
+        planEpoch += 1
+        currentRequest?.cancel()
+        currentRequest = nil
         currentActions?.cancel()
         currentActions = nil
         executor.flushAndCancel()
@@ -563,9 +602,14 @@ final class AgentLoop {
         currentRequest = nil
         currentActions = nil
         sessionTask = nil
-        Task { await recorder.stop() }
+        recorderStop = Task { [recorder] in await recorder.stop() }
+        // Stopping must also stop listening, or the next spoken phrase would
+        // start a new task on its own.
+        voice?.stop()
+        panel?.setMic(false)
         hud.clear()
         present(status: hudStatus, points: [], telemetry: "", message: message, seconds: 6)
+        panel?.setLive(Settings.shared.live)
         panel?.setRunning(false)
         panel?.setStatus(hudStatus)
     }

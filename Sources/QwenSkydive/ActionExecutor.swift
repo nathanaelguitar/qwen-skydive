@@ -23,6 +23,15 @@ public final class ActionExecutor: @unchecked Sendable {
 
     // MARK: Takeover support
 
+    /// Every event this executor creates carries the marker, so the Esc tap,
+    /// the shortcut tap, the mouse-takeover monitor and the panel can tell
+    /// the agent's own input from the user's.
+    private static func makeSource() -> CGEventSource? {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.userData = SyntheticEvent.marker
+        return source
+    }
+
     private var lastPostedAt = Date.distantPast
 
     private func markPosted() {
@@ -148,7 +157,7 @@ public final class ActionExecutor: @unchecked Sendable {
                             point2D: nil), "at (\(Int(point.x)), \(Int(point.y)))")
             return
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         CGWarpMouseCursorPosition(point); markPosted()
         for clickIndex in 0..<count {
             // A kill switch during a double click must not send the second
@@ -172,7 +181,7 @@ public final class ActionExecutor: @unchecked Sendable {
 
     private func typeText(_ text: String) {
         guard config.live else { log(AgentAction(kind: .type), "\"\(text.prefix(40))\""); return }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         let utf16 = Array(text.utf16)
         // A single keyboard event carries at most about 20 UTF-16 units, so
         // longer strings have to go out in chunks or they get truncated.
@@ -198,7 +207,7 @@ public final class ActionExecutor: @unchecked Sendable {
             log(AgentAction(kind: .keyPress), "keycode \(keycode)")
             return
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: false) else { return }
         down.post(tap: .cghidEventTap); markPosted()
@@ -210,7 +219,7 @@ public final class ActionExecutor: @unchecked Sendable {
             log(AgentAction(kind: .scroll), "amount \(amount)")
             return
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         // The prompt tells the model that positive scrolls down, but a
         // positive CGEvent wheel1 scrolls up, so the sign is inverted here.
         // Clamp before narrowing: Int32(_:) traps on out-of-range input.
@@ -238,5 +247,15 @@ public final class ActionExecutor: @unchecked Sendable {
         case "pagedown": return 121
         default: return nil
         }
+    }
+}
+
+/// Marks input the agent posted itself.
+enum SyntheticEvent {
+    static let marker: Int64 = 0x5153_4B59   // "QSKY"
+    static func isOurs(_ event: CGEvent?) -> Bool {
+        guard let event else { return false }
+        return event.getIntegerValueField(.eventSourceUserData) == marker
+            || event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier)
     }
 }

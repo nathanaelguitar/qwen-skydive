@@ -204,6 +204,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     func hide() {
         panel.orderOut(nil)
+        // A hidden panel must not keep listening.
+        if micOn { setMic(false); onMic(false) }
     }
 
     /// Stops being the key window while staying on screen, so keystrokes the
@@ -274,6 +276,13 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.insertNewline(_:)) {
+            // A Return the agent itself typed (it clicked into this field by
+            // mistake) must not become steering text.
+            if SyntheticEvent.isOurs(NSApp.currentEvent?.cgEvent) {
+                view.field.stringValue = ""
+                releaseFocus()
+                return true
+            }
             let text = view.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return true }
             view.field.stringValue = ""

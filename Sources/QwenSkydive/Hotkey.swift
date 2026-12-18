@@ -39,11 +39,17 @@ final class HotkeyMonitor {
     nonisolated(unsafe) private var source: CFRunLoopSource?
     private var fn = FnTapDetector()
     private(set) var isActive = false
+    private var installedActive = false
 
     /// Installs the tap if permissions allow; safe to call repeatedly.
     @discardableResult
     func start() -> Bool {
-        if tap != nil { return isActive }
+        if tap != nil {
+            // A listen-only tap cannot swallow ⌘Space / ⌃Space: rebuild it as
+            // soon as Accessibility arrives.
+            guard !installedActive, AXIsProcessTrusted() else { return isActive }
+            stop()
+        }
         guard CGPreflightListenEventAccess() else { return false }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, info in
@@ -58,6 +64,7 @@ final class HotkeyMonitor {
                                               callback: callback,
                                               userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
         tap = created
+        installedActive = (options == .defaultTap)
         source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: created, enable: true)
@@ -76,9 +83,7 @@ final class HotkeyMonitor {
     /// Returns true to swallow the event.
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
         // Keys the agent types itself must never trigger the shortcut.
-        if event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) {
-            return false
-        }
+        if SyntheticEvent.isOurs(event) { return false }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -97,11 +102,10 @@ final class HotkeyMonitor {
             let mods = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
             let hit = (choice == .cmdSpace && mods == .maskCommand) || (choice == .ctrlSpace && mods == .maskControl)
             if hit { onTrigger() }
-            return hit && isActiveTap
+            return hit && installedActive
         default:
             return false
         }
     }
 
-    private var isActiveTap: Bool { AXIsProcessTrusted() }
 }

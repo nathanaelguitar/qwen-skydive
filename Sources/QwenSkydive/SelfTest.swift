@@ -84,6 +84,7 @@ enum SelfTest {
 
         failures.append(contentsOf: fnTapFailures())
         failures.append(contentsOf: schemaFailures())
+        failures.append(contentsOf: syntheticMarkerFailures())
         print("selftest: clip \(bytes.count) bytes, duration \(String(format: "%.3f", duration))s, track \(Int(size.width))x\(Int(size.height)), \(sampleTimes.count) samples, codec \(codec)")
         if failures.isEmpty {
             print("selftest: OK — encoder produces a valid timed H.264 clip")
@@ -225,6 +226,23 @@ enum SelfTest {
         if reply.actions.count != 2 { failures.append("schema: expected 2 actions, got \(reply.actions.count)") }
         if reply.actions.first?.confirm != nil { failures.append("schema: plain click should have no confirm") }
         if reply.actions.last?.confirm != "Send the message to Sam" { failures.append("schema: confirm text lost") }
+        return failures
+    }
+
+    /// Events the executor makes carry a marker the taps and monitors use to
+    /// tell the agent's input from the user's; ordinary events do not.
+    static func syntheticMarkerFailures() -> [String] {
+        var failures: [String] = []
+        let marked = CGEventSource(stateID: .combinedSessionState)
+        marked?.userData = SyntheticEvent.marker
+        let ours = CGEvent(mouseEventSource: marked, mouseType: .leftMouseDown,
+                           mouseCursorPosition: .zero, mouseButton: .left)
+        if !SyntheticEvent.isOurs(ours) { failures.append("marker: agent event not recognised as ours") }
+        let plain = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .leftMouseDown,
+                            mouseCursorPosition: .zero, mouseButton: .left)
+        plain?.setIntegerValueField(.eventSourceUnixProcessID, value: 1)
+        if SyntheticEvent.isOurs(plain) { failures.append("marker: an unmarked event was treated as ours") }
+        if SyntheticEvent.isOurs(nil) { failures.append("marker: nil treated as ours") }
         return failures
     }
 }
