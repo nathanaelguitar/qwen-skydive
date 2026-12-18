@@ -660,7 +660,7 @@ final class AgentLoop {
             showSetup(firstRun: !Settings.shared.setupDone)
         }
 
-        panel.show()
+        panel.showQuietly()
         print("skydive: panel ready — type or talk a task. \(Settings.shared.hotkey.label) shows/hides it, Esc twice stops.")
     }
 

@@ -276,6 +276,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
             try await newStream.startCapture()
         } catch {
             stateLock.withLock { activeStream = nil }
+            // A sample already in flight must not survive into a retry.
+            captureQueue.sync {}
+            resetCaptureState()
             throw error
         }
         stream = newStream

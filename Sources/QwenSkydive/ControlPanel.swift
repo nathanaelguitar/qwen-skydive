@@ -215,6 +215,12 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.makeFirstResponder(view.field)
     }
 
+    /// Shown without taking the keys: used at launch (including open-at-login),
+    /// so stray typing in another app can never become a task.
+    func showQuietly() {
+        panel.orderFrontRegardless()
+    }
+
     func hide() {
         panel.orderOut(nil)
         // A hidden panel must not keep listening.
