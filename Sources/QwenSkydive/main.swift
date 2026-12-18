@@ -900,6 +900,12 @@ final class AgentLoop {
     /// shortcut. Cheap to call repeatedly.
     private func retryPermissionDependentParts() {
         if !killSwitchOn, CGPreflightListenEventAccess() { killSwitchOn = monitor.start() }
+        // A tap that was installed and later died (permission revoked and granted again)
+        // must be rebuilt, but never under a run in progress.
+        if killSwitchOn, !running, !monitor.isTapEnabled, CGPreflightListenEventAccess() {
+            monitor.stop()
+            killSwitchOn = monitor.start()
+        }
         hotkeys.start()
     }
 

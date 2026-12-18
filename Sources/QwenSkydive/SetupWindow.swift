@@ -40,6 +40,13 @@ final class SetupModel {
             connection = .unknown
             testGeneration += 1
             if loadingKey { return }
+            // Another running copy may have changed the shared address: a key typed for the
+            // address shown here must never be filed under a different server.
+            guard Settings.shared.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == endpoint.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                connection = .failed("The server address was changed elsewhere. Close and reopen Settings.")
+                return
+            }
             Settings.shared.apiKey = apiKey
             keyWrite?.cancel()
             keyWrite = Task {
