@@ -195,6 +195,10 @@ public final class VoiceInputManager {
     private func report(_ message: String) {
         FileHandle.standardError.write(Data((message + "\n").utf8))
         wantsListening = false
+        // A half-started engine must not keep its tap, or a retry would install
+        // a second one on the same bus and trap.
+        teardownEngine()
+        isListening = false
         onFailure?()
     }
 }

@@ -124,7 +124,10 @@ final class SetupModel {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             // Only a real model server counts: the reply must be the OpenAI-style
             // model list, not some web page that answers every path with 200.
-            let isModelList = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] is [Any]
+            let entries = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] as? [Any]
+            let isModelList = entries.map { list in
+                !list.isEmpty && list.allSatisfy { ($0 as? [String: Any])?["id"] is String }
+            } ?? false
             if (200..<300).contains(code) && !isModelList {
                 connection = .failed("That address answered, but it doesn’t look like a model server.")
                 return
@@ -420,17 +423,23 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     /// Launches a fresh copy of the app and quits this one, so newly granted
     /// permissions take effect.
     static func relaunch() {
-        let task = Process()
+        Settings.shared.persistAPIKey()
         if Bundle.main.bundleURL.pathExtension == "app" {
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            task.arguments = ["-n", Bundle.main.bundleURL.path]
-        } else if let exe = Bundle.main.executableURL {
+            // Quit only after Launch Services confirms the new copy opened.
+            let config = NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+                if error == nil { DispatchQueue.main.async { exit(0) } }
+            }
+            return
+        }
+        let task = Process()
+        if let exe = Bundle.main.executableURL {
             // Standalone executable (swift run): start the same binary again.
             task.executableURL = exe
             task.arguments = Array(CommandLine.arguments.dropFirst())
         } else { return }
         // Only quit once the replacement really started.
-        Settings.shared.persistAPIKey()
         guard (try? task.run()) != nil else { return }
         exit(0)
     }
