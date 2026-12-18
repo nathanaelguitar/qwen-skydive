@@ -36,6 +36,6 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>Qwen Skydive listens only when you turn the microphone on in its panel, so you can tell it what to do by speaking.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Qwen Skydive turns your spoken instructions into text on this Mac.</string>
+    <string>Qwen Skydive turns your spoken instructions into text, on this Mac when your Mac supports it. If it does not, Apple may process the speech on its servers.</string>
 </dict>
 </plist>

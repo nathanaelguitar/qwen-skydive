@@ -75,7 +75,14 @@ final class SetupModel {
         let generation = testGeneration
         let testedAddress = Settings.shared.endpoint
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        comps?.path = "/v1/models"
+        // Keep any reverse-proxy prefix: .../basalt/v1/chat/completions is
+        // tested at .../basalt/v1/models.
+        let configuredPath = url.path
+        if let r = configuredPath.range(of: "/chat/completions", options: [.backwards, .anchored]) {
+            comps?.path = String(configuredPath[..<r.lowerBound]) + "/models"
+        } else {
+            comps?.path = "/v1/models"
+        }
         comps?.query = nil
         guard let modelsURL = comps?.url else { connection = .failed("Bad address."); return }
         var request = URLRequest(url: modelsURL, timeoutInterval: 5)
@@ -86,10 +93,16 @@ final class SetupModel {
             // (a login page, say) must never count as the server answering.
             let session = URLSession(configuration: .ephemeral, delegate: SameOriginRedirects(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
-            let (_, response) = try await session.data(for: request)
+            let (body, response) = try await session.data(for: request)
             guard generation == testGeneration else { return }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            // A server that answers at this exact address is the one the user chose.
+            // Only a real model server counts: the reply must be the OpenAI-style
+            // model list, not some web page that answers every path with 200.
+            let isModelList = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["data"] is [Any]
+            if (200..<300).contains(code) && !isModelList {
+                connection = .failed("That address answered, but it doesn’t look like a model server.")
+                return
+            }
             if (200..<300).contains(code) { Settings.shared.confirmEndpoint(tested: testedAddress) }
             connection = (200..<300).contains(code) ? .ok
                 : .failed(code == 401 || code == 403 ? "The server rejected the API key." : "The server answered with HTTP \(code).")
