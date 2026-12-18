@@ -33,9 +33,21 @@ public final class ActionExecutor: @unchecked Sendable {
     }
 
     private var lastPostedAt = Date.distantPast
+    private var lastWarpPoint = CGPoint(x: -1, y: -1)
 
-    private func markPosted() {
-        lock.lock(); lastPostedAt = Date(); lock.unlock()
+    private func markPosted(warpedTo point: CGPoint? = nil) {
+        lock.lock()
+        lastPostedAt = Date()
+        if let point { lastWarpPoint = point }
+        lock.unlock()
+    }
+
+    /// True only for the mouse move our own cursor warp caused: shortly after
+    /// the warp AND at the warp's destination. Anywhere else it is the user.
+    public func isOwnWarpMove(at location: CGPoint?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard Date().timeIntervalSince(lastPostedAt) < 0.06, let location else { return false }
+        return abs(location.x - lastWarpPoint.x) < 3 && abs(location.y - lastWarpPoint.y) < 3
     }
 
     /// True if this executor fired an event in the last `seconds`, so a mouse
@@ -165,7 +177,7 @@ public final class ActionExecutor: @unchecked Sendable {
             return
         }
         let source = Self.makeSource()
-        CGWarpMouseCursorPosition(point); markPosted()
+        CGWarpMouseCursorPosition(point); markPosted(warpedTo: point)
         for clickIndex in 0..<count {
             // A kill switch during a double click must not send the second
             // click.

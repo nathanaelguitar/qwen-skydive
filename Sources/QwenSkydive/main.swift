@@ -563,6 +563,14 @@ final class AgentLoop {
                 self.hotkeys.choice = Settings.shared.hotkey
                 // Turning live off must stop a live run, not just relabel it.
                 if self.running && self.config.live && !Settings.shared.live { self.interrupt() }
+                // Screen clips must never keep flowing to a server the user just
+                // replaced: a changed address or key ends the run.
+                if self.running && self.sessionReady,
+                   Settings.shared.endpointURL != self.config.endpoint
+                    || (Settings.shared.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)) != (self.config.apiKey ?? "") {
+                    self.stopReason = "The server settings changed, so I stopped. Start the task again."
+                    self.interrupt()
+                }
                 self.panel?.setLive(self.running ? self.config.live : Settings.shared.live)
             }
         }
@@ -671,22 +679,24 @@ final class AgentLoop {
             // Input the agent posted carries a marker; only real input counts.
             if SyntheticEvent.isOurs(event.cgEvent) { return }
             let isMove = event.type == .mouseMoved
-            Task { @MainActor in self?.userTookOver(isMove: isMove) }
+            let at = event.cgEvent?.location
+            Task { @MainActor in self?.userTookOver(isMove: isMove, at: at) }
         }) { eventMonitors.append(monitor) }
         // Global monitors never see events aimed at this app's own windows.
         if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
             if !SyntheticEvent.isOurs(event.cgEvent) {
                 let isMove = event.type == .mouseMoved
-                Task { @MainActor in self?.userTookOver(isMove: isMove) }
+                let at = event.cgEvent?.location
+                Task { @MainActor in self?.userTookOver(isMove: isMove, at: at) }
             }
             return event
         }) { eventMonitors.append(local) }
     }
 
-    private func userTookOver(isMove: Bool) {
+    private func userTookOver(isMove: Bool, at location: CGPoint?) {
         guard running, !interrupted, config.live else { return }
         // A cursor warp posts no marked event; ignore the few ms around one.
-        if isMove && executor.postedRecently(within: 0.06) { return }
+        if isMove && executor.isOwnWarpMove(at: location) { return }
         let alreadyPaused = Date() < pausedUntil
         pausedUntil = Date().addingTimeInterval(1.5)
         guard !alreadyPaused else { return }
