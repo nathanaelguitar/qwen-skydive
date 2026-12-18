@@ -13,10 +13,17 @@ final class SetupModel {
             connection = .unknown
             testGeneration += 1
             // The key belongs to the address: show the one saved for this server.
+            // Loading is not typing: it must never be written back, or a failed
+            // Keychain read would overwrite the saved key with nothing.
             let scoped = Settings.shared.apiKey
-            if scoped != apiKey { apiKey = scoped }
+            if scoped != apiKey {
+                loadingKey = true
+                apiKey = scoped
+                loadingKey = false
+            }
         }
     }
+    private var loadingKey = false
     /// Bumped on every edit so a slow connection test cannot overwrite a newer state.
     private var testGeneration = 0
     var model: String { didSet { Settings.shared.model = model } }
@@ -24,9 +31,10 @@ final class SetupModel {
         didSet {
             // The in-memory key updates at once; only the Keychain write waits
             // for typing to pause.
-            Settings.shared.apiKey = apiKey
             connection = .unknown
             testGeneration += 1
+            if loadingKey { return }
+            Settings.shared.apiKey = apiKey
             keyWrite?.cancel()
             keyWrite = Task {
                 try? await Task.sleep(nanoseconds: 600_000_000)

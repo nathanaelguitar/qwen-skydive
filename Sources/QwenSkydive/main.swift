@@ -232,6 +232,18 @@ final class AgentLoop {
         }
         print("skydive: endpoint \(config.endpoint.absoluteString) model \(config.model)")
 
+        // Display change ends a running session in either mode: the model saw
+        // the old primary display, actions would land on another one.
+        if !panelMode {
+            NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                   object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.running else { return }
+                    self.stopReason = "The main display changed, so I stopped."
+                    self.interrupt()
+                }
+            }
+        }
         if panelMode {
             // Every way of opening Settings (menu bar, ⌘, …) stops a live run first.
             setupWindow.beforeShow = { [weak self] in self?.stopLiveRunForSettings() }
@@ -344,7 +356,7 @@ final class AgentLoop {
             // was lost mid-run (Input Monitoring revoked, tap disabled).
             if killSwitchLost() { break }
             // A held button (drag, open menu) means the user is still in control.
-            if config.live && NSEvent.pressedMouseButtons != 0 {
+            if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking) {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
             }
             if Date() < pausedUntil {
@@ -478,6 +490,7 @@ final class AgentLoop {
     private var failedRequests = 0
     /// Bumped whenever the user takes over; a reply planned before that is dropped.
     private var planEpoch = 0
+    private var menuTracking = false
     /// False from submit until the new session's conversation is seeded.
     private var sessionReady = false
     private var pendingSteering: [String] = []
@@ -551,6 +564,24 @@ final class AgentLoop {
             MainActor.assumeIsolated {
                 self?.voice?.stop()
                 self?.panel?.setMic(false)
+                // Hidden means the HUD and the countdown are hidden too: a
+                // running task must not keep acting where nobody can see it.
+                if let self, self.running {
+                    self.stopReason = "Qwen Skydive was hidden, so I stopped. Start the task again."
+                    self.interrupt()
+                }
+            }
+        }
+        // An open menu (the status item's) keeps a live run paused until it closes.
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuTracking = true }
+        }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.menuTracking = false
+                self?.pausedUntil = Date().addingTimeInterval(1.5)
             }
         }
         // Displays plugged in/out or resized: keep the panel and the
