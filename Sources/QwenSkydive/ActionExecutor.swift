@@ -78,6 +78,8 @@ public final class ActionExecutor: @unchecked Sendable {
         for action in actions {
             if isCancelled || Task.isCancelled { return }
             if config.live, let mayContinue, !(await mayContinue()) { return }
+            // A Stop or takeover can arrive while that check was suspended.
+            if isCancelled || Task.isCancelled { return }
             if config.live, let reason = action.confirm, !reason.isEmpty, let confirmHandler {
                 guard await confirmHandler(reason), !isCancelled, !Task.isCancelled else { return }
             }

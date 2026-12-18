@@ -21,7 +21,9 @@ public final class BasaltClient: @unchecked Sendable {
         cfg.timeoutIntervalForRequest = 120
         cfg.timeoutIntervalForResource = 180
         cfg.httpAdditionalHeaders = ["Content-Type": "application/json"]
-        self.session = URLSession(configuration: cfg)
+        // Screen clips only ever go to the address the user confirmed: a
+        // redirect to another origin is refused, never followed.
+        self.session = URLSession(configuration: cfg, delegate: SameOriginRedirects(), delegateQueue: nil)
     }
 
     // MARK: Conversation state
@@ -212,5 +214,18 @@ public final class BasaltClient: @unchecked Sendable {
         }
         commitTurn(videoBase64: videoBase64, reply: raw)
         return parsed
+    }
+}
+
+/// Refuses redirects that leave the original scheme, host or port.
+private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        func origin(_ u: URL?) -> String {
+            "\(u?.scheme?.lowercased() ?? "")://\(u?.host()?.lowercased() ?? ""):\(u?.port ?? -1)"
+        }
+        completionHandler(origin(task.originalRequest?.url) == origin(request.url) ? request : nil)
     }
 }

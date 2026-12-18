@@ -646,7 +646,12 @@ final class AgentLoop {
     private func heard(_ phrase: String) {
         // A phrase finished after the mic was switched off must be ignored.
         if panelMode, panel?.isMicOn != true { return }
-        if panelMode { submit(phrase) } else { injectSteering(phrase) }
+        if panelMode {
+            submit(phrase)
+            // Rejected before it started (setup missing, Settings open…): stop
+            // listening so later chatter cannot start a task on its own.
+            if !running { voice?.stop(); panel?.setMic(false) }
+        } else { injectSteering(phrase) }
     }
 
     /// Moving the physical mouse takes control back from a live agent: the
@@ -740,6 +745,8 @@ final class AgentLoop {
         currentActions = nil
         sessionTask = nil
         recorderStop = Task { [recorder] in await recorder.stop() }
+        // Drop the conversation, and the screen clips in it, while idle.
+        client = BasaltClient(config: config)
         // Stopping must also stop listening, or the next spoken phrase would
         // start a new task on its own.
         voice?.stop()
