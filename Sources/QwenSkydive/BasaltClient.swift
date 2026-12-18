@@ -223,6 +223,15 @@ public final class BasaltClient: @unchecked Sendable {
         telemetry?(elapsed, tokens)
 
         let raw = completion.choices.first?.message.content ?? ""
+        if ProcessInfo.processInfo.environment["SKYDIVE_DEBUG"] != nil {
+            FileHandle.standardError.write(Data("skydive-debug raw (\(tokens ?? -1) tokens): \(raw)\n".utf8))
+        }
+        // A bare "Done!" (no JSON) is the model announcing it finished: take it as done.
+        let bare = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if bare.count <= 24, !bare.contains("{"), bare.lowercased().hasPrefix("done") {
+            commitTurn(videoBase64: videoBase64, reply: raw)
+            return AgentResponse(thought: bare, message: "Done!", status: .done, actions: [])
+        }
         guard let json = Self.extractJSONObject(from: raw),
               let jsonData = json.data(using: .utf8),
               var parsed = try? JSONDecoder().decode(AgentResponse.self, from: jsonData)

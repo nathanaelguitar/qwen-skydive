@@ -753,7 +753,7 @@ final class AgentLoop {
     }
 
     private func installConfirmHandler() {
-        executor.mayContinue = { [weak self] followsOwnInput, afterConfirm in
+        executor.mayContinue = { [weak self] followsOwnInput, afterConfirm, point in
             await MainActor.run {
                 guard let self, !self.liveActionBlocked() else { return false }
                 // Later actions follow the agent's own earlier ones, which change the screen
@@ -762,8 +762,13 @@ final class AgentLoop {
                 if followsOwnInput && !afterConfirm { self.plannedChanges = self.recorder.significantChangeCount }
                 // A first action (or one after a passive wait) must still match the screen the
                 // plan was made from: a page that finished loading or a dialog is a new target.
-                if self.config.live && (!followsOwnInput || afterConfirm)
-                    && self.recorder.significantChangeCount != self.plannedChanges {
+                // A click is judged by the screen around its target, so unrelated motion elsewhere
+                // (a scrolling terminal, a video) cannot stop the agent. Actions with no target
+                // point (typing, keys, scrolling) still use the whole-screen count.
+                let screenChanged: Bool
+                if let point, point.count == 2 { screenChanged = self.recorder.targetChanged(around: point) }
+                else { screenChanged = self.recorder.significantChangeCount != self.plannedChanges }
+                if self.config.live && (!followsOwnInput || afterConfirm) && screenChanged {
                     self.client.injectUserText("(The screen changed while you were planning, so your remaining actions were not run. Plan again from the new screen.)")
                     self.staleReplans += 1
                     if self.staleReplans >= 3 {

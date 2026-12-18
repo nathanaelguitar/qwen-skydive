@@ -86,14 +86,15 @@ public final class ActionExecutor: @unchecked Sendable {
     /// Esc-twice stop was lost). Set by the agent loop.
     /// Called with (whether the previous action was one of our own inputs, so the
     /// screen is expected to have changed; whether this is the re-check after a confirmation).
-    public var mayContinue: (@Sendable (Bool, Bool) async -> Bool)?
+    /// The third value is the action's target point (0..1000), when it has one.
+    public var mayContinue: (@Sendable (Bool, Bool, [Double]?) async -> Bool)?
 
     public func execute(_ actions: [AgentAction]) async {
         for (index, action) in actions.enumerated() {
             if isCancelled || Task.isCancelled { return }
             // A wait is passive: a screen change during it is NOT our own doing.
             let followsOwnInput = index > 0 && actions[index - 1].kind != .wait
-            if config.live, let mayContinue, !(await mayContinue(followsOwnInput, false)) { return }
+            if config.live, let mayContinue, !(await mayContinue(followsOwnInput, false, action.point2D)) { return }
             // A Stop or takeover can arrive while that check was suspended.
             if isCancelled || Task.isCancelled { return }
             // A present `confirm` always means "ask first", even when blank.
@@ -102,7 +103,7 @@ public final class ActionExecutor: @unchecked Sendable {
                 guard await confirmHandler(reason.isEmpty ? "Do an irreversible step" : reason),
                       !isCancelled, !Task.isCancelled else { return }
                 // Three seconds passed: the whole guard applies again before the step fires.
-                if let mayContinue, !(await mayContinue(followsOwnInput, true)) { return }
+                if let mayContinue, !(await mayContinue(followsOwnInput, true, action.point2D)) { return }
                 if isCancelled || Task.isCancelled { return }
             }
             await run(action)

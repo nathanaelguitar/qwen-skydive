@@ -485,6 +485,30 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     public var significantChangeCount: Int { stateLock.withLock { significantChanges } }
     private var significantChanges = 0
     private var snapshotChanges = 0
+    /// The newest luma grid when the last clip was snapshotted: the screen the plan was made from.
+    private var snapshotLuma: [UInt8]?
+    /// Whether the screen around a click target (0..1000 coordinates) differs from the screen the
+    /// plan was made from. Motion elsewhere (a terminal scrolling, a video) does not count: only
+    /// the control about to be clicked has to still be what the model saw.
+    public func targetChanged(around point: [Double]) -> Bool {
+        guard point.count == 2 else { return false }
+        let (before, now) = stateLock.withLock { (snapshotLuma, previousLuma) }
+        guard let before, let now else { return false }
+        guard before.count == now.count, now.count == lumaGridWidth * lumaGridHeight else { return true }
+        let cx = Int((point[0] / 1000.0 * Double(lumaGridWidth)).rounded())
+        let cy = Int((point[1] / 1000.0 * Double(lumaGridHeight)).rounded())
+        let x0 = max(0, cx - 12), x1 = min(lumaGridWidth - 1, cx + 12)
+        let y0 = max(0, cy - 7), y1 = min(lumaGridHeight - 1, cy + 7)
+        guard x0 <= x1, y0 <= y1 else { return false }
+        var total = 0, count = 0
+        for y in y0...y1 {
+            for x in x0...x1 {
+                total += abs(Int(now[y * lumaGridWidth + x]) - Int(before[y * lumaGridWidth + x]))
+                count += 1
+            }
+        }
+        return Double(total) / Double(max(1, count)) > 12
+    }
     /// significantChangeCount at the moment the last clip's frames were snapshotted.
     public var snapshotChangeCount: Int { stateLock.withLock { snapshotChanges } }
 
@@ -525,7 +549,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         // The change counter is read BEFORE the frames: a change that lands in between
         // is then counted but possibly also in the video, which can only cancel a step
         // needlessly, never let a changed screen through.
-        stateLock.withLock { snapshotChanges = significantChanges }
+        stateLock.withLock { snapshotChanges = significantChanges; snapshotLuma = previousLuma }
         var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
         if frames.count < 2 {
             // Static screen with nothing delivered inside the window: reuse
