@@ -405,6 +405,18 @@ final class AgentLoop {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
                 if interrupted { break }
+                if (recorder.latestFrameDate ?? .distantPast) < dropped.addingTimeInterval(0.5) {
+                    // Still no new pixels: do not trust the new front app yet.
+                    staleFrameRetries += 1
+                    if staleFrameRetries > 3 {
+                        stopReason = "I couldn’t get a fresh view of the new window, so I stopped."
+                        interrupt()
+                        break
+                    }
+                    frontDroppedAt = Date()
+                    continue
+                }
+                staleFrameRetries = 0
                 plannedFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             }
             if !recorder.isCaptureAlive {
@@ -561,6 +573,7 @@ final class AgentLoop {
     /// When a batch was dropped because another app came to the front: planning must
     /// wait for frames of the new screen before it trusts the new front app.
     private var frontDroppedAt: Date?
+    private var staleFrameRetries = 0
     /// Held Command/Control/Option/Shift would change what the agent's clicks and keys mean.
     private var modifiersHeld: Bool {
         !NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -580,7 +593,7 @@ final class AgentLoop {
         }
         // Live actions need a known target: an unidentifiable front app is a stale plan.
         if config.live && (plannedFront == nil || NSWorkspace.shared.frontmostApplication == nil) { return true }
-        if let planned = plannedFront,
+        if config.live, let planned = plannedFront,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != planned {
             // The model's history already lists these actions as sent: say they were not run.
             client.injectUserText("(Another app came to the front, so your remaining actions were not run. Plan again from the new screen.)")

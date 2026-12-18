@@ -248,6 +248,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         lastTargetBuffer = nil
         previousLuma = nil
         activeStream = nil
+        realFrameDate = nil
         significantSinceLastSend = false
         lastSendDate = Date.distantPast
         stateLock.unlock()
@@ -344,7 +345,7 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         let now = Date()
         if let grid = lumaOf(target) { updateDelta(with: grid) }
-        stateLock.lock(); lastTargetBuffer = target; stateLock.unlock()
+        stateLock.lock(); lastTargetBuffer = target; realFrameDate = now; stateLock.unlock()
         ring.append(.init(buffer: target, at: now))
     }
 
@@ -440,7 +441,9 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     /// Assembles the last 1.0-1.5 s of frames into an in-memory H.264 MP4.
     /// False once the capture stream has stopped or failed: nothing on screen is current.
-    public var latestFrameDate: Date? { ring.latest()?.at }
+    /// When the last frame with NEW pixels arrived (repeated idle frames don't count).
+    public var latestFrameDate: Date? { stateLock.withLock { realFrameDate } }
+    private var realFrameDate: Date?
     public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil } }
 
     public func captureClip() async throws -> Data {
