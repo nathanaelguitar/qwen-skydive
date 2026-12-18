@@ -392,6 +392,7 @@ final class AgentLoop {
             // Acting without a working Esc-twice stop is not allowed, even if it
             // was lost mid-run (Input Monitoring revoked, tap disabled).
             if killSwitchLost() { break }
+            if settingsDrifted() { break }
             // A held button (drag, open menu) means the user is still in control.
             if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
                 pausedUntil = max(pausedUntil, Date().addingTimeInterval(0.6))
@@ -635,8 +636,22 @@ final class AgentLoop {
     /// Checked before the batch and before every live action: the plan is only valid
     /// while the kill switch works, the screen it was made from is still being
     /// captured, and the same app is still in front.
+    /// The shared preferences moved under a running session (another running copy
+    /// turned live off or changed the server): this session was started for the old ones.
+    private func settingsDrifted() -> Bool {
+        guard panelMode, running, sessionReady else { return false }
+        let changed = (config.live && !Settings.shared.live)
+            || Settings.shared.endpointURL != config.endpoint
+            || Settings.shared.endpointProblem != nil
+        guard changed else { return false }
+        stopReason = "The settings changed elsewhere, so I stopped. Start the task again."
+        interrupt()
+        return true
+    }
+
     private func liveActionBlocked() -> Bool {
         if killSwitchLost() { return true }
+        if settingsDrifted() { return true }
         // The user may have grabbed the mouse or a modifier since the loop last looked;
         // the takeover monitor cancels asynchronously, so check directly too.
         if config.live && (NSEvent.pressedMouseButtons != 0 || menuTracking || modifiersHeld) {
