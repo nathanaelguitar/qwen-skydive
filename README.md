@@ -6,6 +6,10 @@ It runs on Qwen4-35B-A3B served by [Basalt](https://github.com/jesdga95/basalt) 
 
 Pure Swift 6. One executable target. Apple frameworks only, no third-party dependencies.
 
+> **Coming to [CanopyChat](https://canopychat.app).** qwen-skydive is headed into CanopyChat, so you
+> will be able to hand your Mac a task from the same app you already chat in. Follow along and get
+> early access at **[canopychat.app](https://canopychat.app)**.
+
 ## Why video clips instead of a screenshot loop
 
 The usual desktop agent takes a screenshot, sends it, waits, screenshots again. Every turn pays a
@@ -32,7 +36,7 @@ ssh spark 'bash -s' < scripts/start_spark_basalt.sh
 That launches Basalt on port 8081 with the locally converted pack, int8 KV cache, dynamic vision
 and direct ple-io. It mirrors the verified launch on the box; nothing is downloaded.
 
-**2. Build and run on the Mac.**
+**2. Build and run on the Mac.** (Needs full Xcode. If `xcode-select -p` points at the Command Line Tools, prefix the commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.)
 
 ```sh
 swift build
@@ -45,6 +49,44 @@ never touches the mouse or keyboard. Read the plan in the HUD, then re-run with 
 ```sh
 swift run qwen-skydive --live --goal "Open the settings window and turn on dark mode"
 ```
+
+## Install the app (no terminal needed after this)
+
+```sh
+scripts/make_app.sh --install     # builds, signs and copies Qwen Skydive.app to ~/Applications
+```
+
+Then open **Qwen Skydive** like any Mac app. Settings is a normal app window with a sidebar
+(General, Permissions, Model, How to use); it opens on first launch and any time from the
+menu bar icon, **Settings…**, and shows in the Dock while it is open.
+
+Permissions work the way ChatGPT's Skydive does: click **Allow…** and System Settings opens
+on the right pane while a small card with the Qwen Skydive icon floats under it. Drag the
+icon into the list, switch it on, and the card turns into a check mark and goes away.
+(Microphone uses the normal macOS prompt.)
+
+Needs full Xcode installed (the setup window is SwiftUI). The script signs with your
+"Apple Development" certificate if you have one, so macOS keeps your permissions across
+rebuilds; otherwise it signs ad hoc and you will be asked again after each rebuild.
+
+## Using it
+
+- **Summon** with the shortcut you picked (tap **fn**, **⌘ Space**, or **⌃ Space**) or the menu bar icon.
+- **Talk or type** a task and press Return, or tap the mic and speak. In preview, typing
+  or speaking while it works steers the run. In **live** mode the panel is click-through so
+  the agent's own clicks reach the app underneath it: switch the mic on before you start to
+  steer by voice.
+- **Stop** with the shortcut, the menu bar item, or **Esc twice** (the stop button is
+  hidden during live runs for the same reason).
+- **Your input never interrupts it.** Moving the mouse or typing does not pause a live run; only
+  Stop or **Esc twice** does.
+- What the model says to you appears in a bubble under the panel as it works.
+- Before anything irreversible (sending, deleting, buying, posting) the model flags the step
+  and you get a three-second countdown to cancel: move the mouse, press Esc twice, or hit stop.
+- It starts in **preview mode** (shows what it would do, touches nothing) until you turn on
+  "Let Qwen Skydive click and type for me".
+
+The command-line mode still works: `qwen-skydive --goal "..." [--live]` runs one task and exits.
 
 ## Safety controls
 
@@ -134,3 +176,18 @@ works on a machine.
 - macOS 15 or newer, Swift 6 toolchain.
 - A reachable Basalt server with Qwen4's vision path enabled. The default endpoint assumes the
   Spark on your tailnet; override with `--endpoint` or `BASALT_ENDPOINT` for anything else.
+
+## Part of CanopyChat
+
+qwen-skydive is open source (Apache-2.0) and stands on its own, and we are adding it to
+[CanopyChat](https://canopychat.app). CanopyChat is where the rest of the story lives: chat, agents
+and tools in one app. If you want qwen-skydive without running your own server, or alongside
+everything else CanopyChat does, start at **[canopychat.app](https://canopychat.app)**.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+qwen-skydive is an independent, open-source project. It is not affiliated with, endorsed
+by, or sponsored by OpenAI; "Skydive" is the name of a feature in OpenAI's ChatGPT app, and
+this project shares no code with it.

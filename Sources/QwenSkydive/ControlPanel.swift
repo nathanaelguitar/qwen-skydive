@@ -1,0 +1,365 @@
+import AppKit
+import Foundation
+
+/// The visual part of the panel, separate from the window so it can be
+/// rendered offscreen for a visual check. 552x88: a 520x56 pill plus room for
+/// the glow.
+@MainActor
+final class PanelView: NSView {
+    static let size = NSSize(width: 552, height: 88)
+    static let pillHeight: CGFloat = 56
+
+    let field = NSTextField()
+    let micButton = NSButton()
+    let stopButton = NSButton()
+    let pauseButton = NSButton()
+    let closeButton = NSButton()
+    private let pill = NSView()
+    private let dot = NSView()
+    private var accent = NSColor.systemBlue
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        pill.frame = NSRect(x: 16, y: 16, width: 520, height: Self.pillHeight)
+        pill.wantsLayer = true
+        if let layer = pill.layer {
+            layer.backgroundColor = NSColor(white: 0.09, alpha: 0.94).cgColor
+            layer.cornerRadius = Self.pillHeight / 2
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = 0.4
+            layer.shadowRadius = 14
+            layer.shadowOffset = CGSize(width: 0, height: -4)
+        }
+        addSubview(pill)
+
+        dot.frame = NSRect(x: 24, y: 22, width: 12, height: 12)
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 6
+        pill.addSubview(dot)
+
+        field.frame = NSRect(x: 48, y: 15, width: 240, height: 26)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 17, weight: .regular)
+        field.textColor = .white
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        pill.addSubview(field)
+
+        configure(micButton, symbol: "mic.fill", tint: NSColor.white.withAlphaComponent(0.8), x: 432)
+        configure(closeButton, symbol: "xmark", tint: NSColor.white.withAlphaComponent(0.55), x: 480, size: 28)
+        configure(stopButton, symbol: "stop.fill", tint: .black, x: 468)
+        stopButton.wantsLayer = true
+        stopButton.layer?.backgroundColor = NSColor.white.cgColor
+        stopButton.layer?.cornerRadius = 16
+        stopButton.isHidden = true
+        configure(pauseButton, symbol: "pause.fill", tint: .black, x: 392)
+        pauseButton.wantsLayer = true
+        pauseButton.layer?.backgroundColor = NSColor.white.cgColor
+        pauseButton.layer?.cornerRadius = 16
+        pauseButton.isHidden = true
+
+        previewTag.frame = NSRect(x: 292, y: 19, width: 70, height: 18)
+        previewTag.isEditable = false
+        previewTag.isBordered = false
+        previewTag.drawsBackground = false
+        previewTag.alignment = .center
+        previewTag.font = .systemFont(ofSize: 10, weight: .semibold)
+        previewTag.textColor = NSColor.white.withAlphaComponent(0.55)
+        previewTag.stringValue = "PREVIEW"
+        previewTag.wantsLayer = true
+        previewTag.layer?.cornerRadius = 9
+        previewTag.layer?.borderWidth = 1
+        previewTag.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        pill.addSubview(previewTag)
+
+        setPlaceholder("Talk or type")
+        setIdle()
+    }
+
+    private let previewTag = NSTextField(labelWithString: "")
+
+    func setLive(_ live: Bool) { previewTag.isHidden = live }
+    func setPaused(_ paused: Bool) {
+        pauseButton.image = NSImage(systemSymbolName: paused ? "play.fill" : "pause.fill", accessibilityDescription: paused ? "Resume" : "Pause")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
+    }
+
+    /// Resting look: a neutral dot and hairline border, no glow.
+    func setIdle() {
+        dot.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.38).cgColor
+        dot.layer?.shadowOpacity = 0
+        pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        pill.layer?.shadowColor = NSColor.black.cgColor
+        pill.layer?.shadowOpacity = 0.4
+        pill.layer?.shadowRadius = 14
+        pill.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        dot.layer?.removeAllAnimations()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func configure(_ button: NSButton, symbol: String, tint: NSColor, x: CGFloat, size: CGFloat = 32) {
+        button.frame = NSRect(x: x, y: (Self.pillHeight - size) / 2, width: size, height: size)
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.imagePosition = .imageOnly
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
+        button.contentTintColor = tint
+        pill.addSubview(button)
+    }
+
+    func setPlaceholder(_ text: String) {
+        field.placeholderAttributedString = NSAttributedString(
+            string: text,
+            attributes: [.foregroundColor: NSColor.white.withAlphaComponent(0.5),
+                         .font: NSFont.systemFont(ofSize: 17, weight: .regular)])
+    }
+
+    func setAccent(_ color: NSColor) {
+        accent = color
+        dot.layer?.backgroundColor = color.cgColor
+        dot.layer?.shadowColor = color.cgColor
+        dot.layer?.shadowOpacity = 0.9
+        dot.layer?.shadowRadius = 5
+        dot.layer?.shadowOffset = .zero
+        pill.layer?.borderColor = color.withAlphaComponent(0.85).cgColor
+        pill.layer?.shadowColor = color.cgColor
+        pill.layer?.shadowOpacity = 0.5
+        pill.layer?.shadowRadius = 12
+        pill.layer?.shadowOffset = .zero
+        dot.layer?.removeAllAnimations()
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.35
+        pulse.duration = 0.9
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        if color == .systemCyan { dot.layer?.add(pulse, forKey: "pulse") }
+    }
+
+    func setMicOn(_ on: Bool) {
+        micButton.contentTintColor = on ? .systemRed : NSColor.white.withAlphaComponent(0.8)
+    }
+}
+
+private final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Skydive-style control panel: a small floating pill at the top center with
+/// a "Talk or type" box, a mic toggle, a stop button and a close button.
+/// Typing while a session runs steers it.
+@MainActor
+final class ControlPanel: NSObject, NSTextFieldDelegate {
+    var onSubmit: (String) -> Void = { _ in }
+    var onStop: () -> Void = {}
+    var onMic: (Bool) -> Void = { _ in }
+
+    private let panel: NSPanel
+    let view: PanelView
+    private var micOn = false
+    private(set) var isRunning = false
+    private var live: Bool
+
+    /// Screen y of the pill's bottom edge, for placing the speech bubble.
+    var pillBottomY: CGFloat {
+        panel.frame.minY + 16
+    }
+
+    /// Back to the top centre of the primary display (after a display change).
+    func repositionOnPrimary() {
+        let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
+        panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
+                                     y: area.maxY - PanelView.size.height + 4))
+    }
+
+    init(live: Bool) {
+        self.live = live
+        view = PanelView(frame: NSRect(origin: .zero, size: PanelView.size))
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
+        let origin = NSPoint(x: area.midX - PanelView.size.width / 2,
+                             y: area.maxY - PanelView.size.height + 4)
+        let panel = KeyPanel(contentRect: NSRect(origin: origin, size: PanelView.size),
+                             styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        // Stay up when another app is activated: hiding without hide() would
+        // skip the mic shutdown and leave listening with no indicator.
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        panel.isMovableByWindowBackground = false
+        panel.contentView = view
+        self.panel = panel
+        super.init()
+        view.field.delegate = self
+        view.micButton.target = self
+        view.micButton.action = #selector(micTapped)
+        view.stopButton.target = self
+        view.stopButton.action = #selector(stopTapped)
+        view.pauseButton.target = self
+        view.pauseButton.action = #selector(pauseTapped)
+        view.closeButton.target = self
+        view.closeButton.action = #selector(closeTapped)
+        setRunning(false)
+    }
+
+    var isVisible: Bool { panel.isVisible }
+
+    func show() {
+        panel.orderFrontRegardless()
+        // During a live run the agent types: the panel must not take the keys.
+        if isRunning && live { return }
+        panel.makeKey()
+        panel.makeFirstResponder(view.field)
+    }
+
+    /// Shown without taking the keys: used at launch (including open-at-login),
+    /// so stray typing in another app can never become a task.
+    func showQuietly() {
+        panel.orderFrontRegardless()
+    }
+
+    /// Called whenever the panel is dismissed: a goal still waiting on a server check is dropped.
+    var onDismiss: () -> Void = {}
+    func hide() {
+        panel.orderOut(nil)
+        onDismiss()
+        // A hidden panel must not keep listening.
+        if micOn { setMic(false); onMic(false) }
+    }
+
+    /// Stops being the key window while staying on screen, so keystrokes the
+    /// agent types go to the app it is driving and not into this field.
+    var isMicOn: Bool { micOn }
+
+    /// Forgets text typed under the previous preview/live setting.
+    func clearDraft() { view.field.stringValue = "" }
+    var draft: String { view.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Puts text back in the field (a submit that was held back keeps what was typed).
+    func restoreDraft(_ text: String) { view.field.stringValue = text }
+
+    func releaseFocus() {
+        panel.makeFirstResponder(nil)
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
+    func toggle() {
+        // Visible but not focused (after launch or a task): the shortcut should
+        // focus it, not hide it.
+        if isVisible && panel.isKeyWindow { hide() } else { show() }
+    }
+
+    func setRunning(_ running: Bool) {
+        isRunning = running
+        // While the agent can click, the panel must not catch its clicks (it
+        // is invisible to the model): let every mouse event through and stop
+        // with Esc twice, the shortcut, or the menu bar.
+        let passThrough = running && live
+        panel.ignoresMouseEvents = passThrough
+        view.stopButton.isHidden = !running || passThrough
+        view.pauseButton.isHidden = !running || passThrough
+        if !running { view.setPaused(false) }
+        // The mic button cannot be reached safely either (a click would fall
+        // through to the app below), so it is hidden too.
+        // Kept visible (red) while listening, so recording is never hidden.
+        view.micButton.isHidden = passThrough && !micOn
+        // Under click-through it is a recording indicator, not a button.
+        view.micButton.isEnabled = !passThrough
+        view.closeButton.isHidden = running
+        if running { releaseFocus() }
+        view.setPlaceholder(passThrough ? (micOn ? "Listening… Esc twice to stop" : "Working… Esc twice to stop")
+                                        : (running ? "Type to steer" : "Talk or type"))
+        view.setLive(live)
+        if running { view.setAccent(.systemCyan) } else { view.setIdle() }
+    }
+
+    func setLive(_ value: Bool) {
+        live = value
+        view.setLive(value)
+    }
+
+    private var revertWork: DispatchWorkItem?
+
+    /// Mirrors the agent's state: dot color and the placeholder line.
+    func setStatus(_ status: String) {
+        switch status {
+        case "acting":
+            view.setAccent(.systemCyan)
+            view.setPlaceholder(live ? "Working… Esc twice to stop" : "Working… type to steer")
+        case "done": view.setAccent(.systemGreen); view.setPlaceholder("Done")
+        case "need_input": view.setAccent(.systemOrange); view.setPlaceholder("Needs your input")
+        case "paused": view.setAccent(.systemYellow); view.setPlaceholder("Paused — you have control")
+        case "starting": view.setAccent(.systemCyan); view.setPlaceholder("Connecting…")
+        default: break
+        }
+        // A finished or blocked state fades back to the quiet resting look.
+        revertWork?.cancel()
+        if !isRunning, status == "done" || status == "need_input" {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.isRunning else { return }
+                self.view.setPlaceholder("Talk or type")
+                self.view.setIdle()
+            }
+            revertWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+        }
+    }
+
+    func setMic(_ on: Bool) {
+        micOn = on
+        view.setMicOn(on)
+        if isRunning && live { view.micButton.isHidden = !on }
+    }
+
+    @objc private func micTapped() {
+        micOn.toggle()
+        view.setMicOn(micOn)
+        onMic(micOn)
+    }
+
+    @objc private func stopTapped() { onStop() }
+    @objc private func pauseTapped() { onPause() }
+    var onPause: () -> Void = {}
+    func setPaused(_ paused: Bool) { view.setPaused(paused) }
+
+    @objc private func closeTapped() { hide() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.insertNewline(_:)) {
+            // A Return the agent itself typed (it clicked into this field by
+            // mistake) must not become steering text.
+            if SyntheticEvent.isOurs(NSApp.currentEvent?.cgEvent) {
+                view.field.stringValue = ""
+                releaseFocus()
+                return true
+            }
+            let text = view.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return true }
+            view.field.stringValue = ""
+            releaseFocus()
+            onSubmit(text)
+            return true
+        }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            // Single Esc closes an idle panel; double Esc is the kill switch.
+            if !isRunning { hide() }
+            return true
+        }
+        return false
+    }
+}

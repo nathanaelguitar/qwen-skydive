@@ -14,6 +14,8 @@ public final class InterruptMonitor {
     // Touched from the main run loop and from deinit (nonisolated), so the
     // isolation checker is told these are main-thread-only by construction.
     nonisolated(unsafe) private var eventTap: CFMachPort?
+    /// True only while the tap exists and the system has it switched on.
+    public var isTapEnabled: Bool { eventTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
     nonisolated(unsafe) private var runLoopSource: CFRunLoopSource?
     nonisolated(unsafe) private var lastEscDate = Date.distantPast
     private var onInterrupt: () -> Void = {}
@@ -55,6 +57,10 @@ public final class InterruptMonitor {
             if type == .keyDown {
                 // kCGKeyboardEventKeycode (raw 9); the enum's Swift members
                 // are not exposed in this SDK, so the raw value is used.
+                // Esc presses the agent itself posted are not the user.
+                if SyntheticEvent.isOurs(event) {
+                    return Unmanaged.passUnretained(event)
+                }
                 let keycode = event.getIntegerValueField(CGEventField(rawValue: 9)!)
                 if keycode == 53 {   // Esc
                     Task { @MainActor in monitor.handleEsc() }

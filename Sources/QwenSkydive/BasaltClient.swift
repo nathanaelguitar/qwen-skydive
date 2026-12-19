@@ -21,8 +21,12 @@ public final class BasaltClient: @unchecked Sendable {
         cfg.timeoutIntervalForRequest = 120
         cfg.timeoutIntervalForResource = 180
         cfg.httpAdditionalHeaders = ["Content-Type": "application/json"]
-        self.session = URLSession(configuration: cfg)
+        // Screen clips only ever go to the address the user confirmed: a
+        // redirect to another origin is refused, never followed.
+        self.session = URLSession(configuration: cfg, delegate: SameOriginRedirects(), delegateQueue: nil)
     }
+
+    deinit { session.finishTasksAndInvalidate() }   // the session retains its delegate
 
     // MARK: Conversation state
 
@@ -30,6 +34,7 @@ public final class BasaltClient: @unchecked Sendable {
     /// the last `historyExchanges` user/assistant pairs afterwards.
     public func seed(goal: String) {
         lock.withLock {
+            steering.removeAll()   // corrections belong to the conversation they were given in
             history = [
                 ChatMessage(role: .system, text: SystemPrompt.text),
                 ChatMessage(role: .user, text: "GOAL: \(goal)"),
@@ -42,6 +47,16 @@ public final class BasaltClient: @unchecked Sendable {
         lock.withLock { history.append(ChatMessage(role: .user, text: text)); pruneLocked() }
     }
 
+    /// The user's own corrections stay in every request, even after the rolling
+    /// history has dropped the turn they were typed in (newest six).
+    private var steering: [String] = []
+    public func injectSteering(_ text: String) {
+        lock.withLock {
+            steering.append(text); if steering.count > 6 { steering.removeFirst() }
+            history.append(ChatMessage(role: .user, text: text)); pruneLocked()
+        }
+    }
+
     private func pruneLocked() {
         let keep = config.historyExchanges
         guard history.count > 2 + keep * 2 else { return }
@@ -50,6 +65,9 @@ public final class BasaltClient: @unchecked Sendable {
         let tail = Array(history.suffix(keep * 2))
         var pruned: [ChatMessage] = Array(system)
         if let goal, !tail.contains(where: { $0.text == goal.text }) { pruned.append(goal) }
+        for note in steering where !tail.contains(where: { $0.text == note }) {
+            pruned.append(ChatMessage(role: .user, text: note))
+        }
         // Only the newest clip stays as video; older turns become a short
         // placeholder so the request does not carry several base64 MP4s and
         // the server's prefix cache stays lean.
@@ -110,6 +128,9 @@ public final class BasaltClient: @unchecked Sendable {
                 "reasoning_effort": config.reasoning.rawValue,
                 "max_tokens": config.maxTokens,
                 "stream": false,
+                // Qwen's thinking mode writes its chain of thought into the reply, which
+                // is not the JSON this app needs: ask the server's template to skip it.
+                "chat_template_kwargs": ["enable_thinking": config.reasoning != .none],
             ]
             return try JSONSerialization.data(withJSONObject: body, options: [])
         }
@@ -141,7 +162,13 @@ public final class BasaltClient: @unchecked Sendable {
 
     /// Strips code fences and any prose around the JSON object.
     static func extractJSONObject(from raw: String) -> String? {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw
+        // A reasoning block the server left in the reply is not part of the answer.
+        while let open = text.range(of: "<think>"), let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex) {
+            text.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        if let close = text.range(of: "</think>") { text = String(text[close.upperBound...]) }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("```") {
             text = text.replacingOccurrences(of: "```json", with: "")
                 .replacingOccurrences(of: "```", with: "")
@@ -196,12 +223,23 @@ public final class BasaltClient: @unchecked Sendable {
         telemetry?(elapsed, tokens)
 
         let raw = completion.choices.first?.message.content ?? ""
+        if ProcessInfo.processInfo.environment["SKYDIVE_DEBUG"] != nil {
+            FileHandle.standardError.write(Data("skydive-debug raw (\(tokens ?? -1) tokens): \(raw)\n".utf8))
+        }
+        // A bare "Done!" (no JSON) is the model announcing it finished: take it as done.
+        let bare = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if bare.count <= 24, !bare.contains("{"), !bare.contains("?"), bare.lowercased().hasPrefix("done") {
+            commitTurn(videoBase64: videoBase64, reply: raw)
+            return AgentResponse(thought: bare, message: "Done!", status: .done, actions: [])
+        }
         guard let json = Self.extractJSONObject(from: raw),
               let jsonData = json.data(using: .utf8),
               var parsed = try? JSONDecoder().decode(AgentResponse.self, from: jsonData)
         else {
-            // Remember the malformed turn so the model can correct itself.
-            commitTurn(videoBase64: videoBase64, reply: raw)
+            // Remember that the turn failed, but not the rambling itself: keeping it would
+            // teach the model to keep rambling.
+            commitTurn(videoBase64: videoBase64,
+                       reply: "{\"thought\": \"(my last reply was not valid JSON)\", \"status\": \"acting\", \"actions\": []}")
             throw ClientError("model did not return the JSON schema: \(raw.prefix(200))")
         }
         parsed.actions.removeAll { action in
@@ -212,5 +250,18 @@ public final class BasaltClient: @unchecked Sendable {
         }
         commitTurn(videoBase64: videoBase64, reply: raw)
         return parsed
+    }
+}
+
+/// Refuses redirects that leave the original scheme, host or port.
+final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        func origin(_ u: URL?) -> String {
+            "\(u?.scheme?.lowercased() ?? "")://\(u?.host()?.lowercased() ?? ""):\(u?.port ?? -1)"
+        }
+        completionHandler(origin(task.originalRequest?.url) == origin(request.url) ? request : nil)
     }
 }

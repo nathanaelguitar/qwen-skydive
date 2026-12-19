@@ -21,6 +21,42 @@ public final class ActionExecutor: @unchecked Sendable {
         self.config = config
     }
 
+    // MARK: Takeover support
+
+    /// Every event this executor creates carries the marker, so the Esc tap,
+    /// the shortcut tap, the mouse-takeover monitor and the panel can tell
+    /// the agent's own input from the user's.
+    private static func makeSource() -> CGEventSource? {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        source?.userData = SyntheticEvent.marker
+        return source
+    }
+
+    private var lastPostedAt = Date.distantPast
+    private var lastWarpPoint = CGPoint(x: -1, y: -1)
+
+    private func markPosted(warpedTo point: CGPoint? = nil) {
+        lock.lock()
+        lastPostedAt = Date()
+        if let point { lastWarpPoint = point }
+        lock.unlock()
+    }
+
+    /// True only for the mouse move our own cursor warp caused: shortly after
+    /// the warp AND at the warp's destination. Anywhere else it is the user.
+    public func isOwnWarpMove(at location: CGPoint?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard Date().timeIntervalSince(lastPostedAt) < 0.06, let location else { return false }
+        return abs(location.x - lastWarpPoint.x) < 3 && abs(location.y - lastWarpPoint.y) < 3
+    }
+
+    /// True if this executor fired an event in the last `seconds`, so a mouse
+    /// move seen then is ours and not the user taking over.
+    public func postedRecently(within seconds: TimeInterval) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date().timeIntervalSince(lastPostedAt) < seconds
+    }
+
     // MARK: Kill-switch support
 
     /// Cancels queued work; safe to call from any thread (the interrupt tap).
@@ -42,9 +78,42 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// Runs one batch of actions in order. Returns after the last action
     /// finishes or as soon as a cancel arrives.
+    /// Called before an action the model marked irreversible (live runs only).
+    /// Returns false when the user cancelled during the countdown.
+    public var confirmHandler: (@Sendable (String) async -> Bool)?
+
+    /// Asked before every live action; false means stop the batch now (the
+    /// Esc-twice stop was lost). Set by the agent loop.
+    /// Called with (whether the previous action was one of our own inputs, so the
+    /// screen is expected to have changed; whether this is the re-check after a confirmation).
+    /// The third value is the action's target point (0..1000), when it has one.
+    public var mayContinue: (@Sendable (Bool, Bool, [Double]?) async -> Bool)?
+
     public func execute(_ actions: [AgentAction]) async {
-        for action in actions {
+        for (index, action) in actions.enumerated() {
             if isCancelled || Task.isCancelled { return }
+            // A wait is passive: a screen change during it is NOT our own doing.
+            let followsOwnInput = index > 0 && actions[index - 1].kind != .wait
+            if config.live, let mayContinue, !(await mayContinue(followsOwnInput, false, action.point2D)) { return }
+            // A Stop or takeover can arrive while that check was suspended.
+            if isCancelled || Task.isCancelled { return }
+            // A present `confirm` always means "ask first", even when blank. Return in a chat or
+            // mail app sends, so it always asks, whatever the model said.
+            var confirmReason = action.confirm
+            if confirmReason == nil, config.live, action.kind == .keyPress,
+               let key = action.key, Self.keyCombo(for: key)?.code == 36,
+               let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+               ActionLog.messagingBundleIDs.contains(bundle) {
+                confirmReason = "Send this message"
+            }
+            if config.live, let raw = confirmReason, let confirmHandler {
+                let reason = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard await confirmHandler(reason.isEmpty ? "Do an irreversible step" : reason),
+                      !isCancelled, !Task.isCancelled else { return }
+                // Three seconds passed: the whole guard applies again before the step fires.
+                if let mayContinue, !(await mayContinue(followsOwnInput, true, action.point2D)) { return }
+                if isCancelled || Task.isCancelled { return }
+            }
             await run(action)
         }
     }
@@ -57,6 +126,8 @@ public final class ActionExecutor: @unchecked Sendable {
     private func run(_ action: AgentAction) async {
         incrementPending()
         defer { decrementPending() }
+        ActionLog.record(action, live: config.live,
+                         app: NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")
 
         switch action.kind {
         case .click:
@@ -74,7 +145,7 @@ public final class ActionExecutor: @unchecked Sendable {
         case .type:
             if let text = action.text, !text.isEmpty { typeText(text) }
         case .keyPress:
-            if let key = action.key, let keycode = Self.keycode(for: key) { fireKey(keycode: keycode) }
+            if let key = action.key, let combo = Self.keyCombo(for: key) { fireKey(keycode: combo.code, flags: combo.flags) }
         case .scroll:
             scroll(amount: action.amount ?? 0)
         case .wait:
@@ -126,8 +197,8 @@ public final class ActionExecutor: @unchecked Sendable {
                             point2D: nil), "at (\(Int(point.x)), \(Int(point.y)))")
             return
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        CGWarpMouseCursorPosition(point)
+        let source = Self.makeSource()
+        CGWarpMouseCursorPosition(point); markPosted(warpedTo: point)
         for clickIndex in 0..<count {
             // A kill switch during a double click must not send the second
             // click.
@@ -150,13 +221,15 @@ public final class ActionExecutor: @unchecked Sendable {
 
     private func typeText(_ text: String) {
         guard config.live else { log(AgentAction(kind: .type), "\"\(text.prefix(40))\""); return }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         let utf16 = Array(text.utf16)
         // A single keyboard event carries at most about 20 UTF-16 units, so
         // longer strings have to go out in chunks or they get truncated.
         let chunkSize = 20
         var offset = 0
         while offset < utf16.count {
+            // A takeover or Stop mid-text must stop the typing, not just the next action.
+            if isCancelled || Task.isCancelled { return }
             let end = min(offset + chunkSize, utf16.count)
             let chunk = Array(utf16[offset..<end])
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
@@ -171,14 +244,16 @@ public final class ActionExecutor: @unchecked Sendable {
         }
     }
 
-    private func fireKey(keycode: CGKeyCode) {
+    private func fireKey(keycode: CGKeyCode, flags: CGEventFlags = []) {
         guard config.live else {
-            log(AgentAction(kind: .keyPress), "keycode \(keycode)")
+            log(AgentAction(kind: .keyPress), "keycode \(keycode) flags \(flags.rawValue)")
             return
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keycode, keyDown: false) else { return }
+        down.flags = flags
+        up.flags = flags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }
@@ -188,7 +263,7 @@ public final class ActionExecutor: @unchecked Sendable {
             log(AgentAction(kind: .scroll), "amount \(amount)")
             return
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = Self.makeSource()
         // The prompt tells the model that positive scrolls down, but a
         // positive CGEvent wheel1 scrolls up, so the sign is inverted here.
         // Clamp before narrowing: Int32(_:) traps on out-of-range input.
@@ -198,8 +273,31 @@ public final class ActionExecutor: @unchecked Sendable {
         event.post(tap: .cghidEventTap)
     }
 
+    /// A key name, optionally with modifiers: "return", "cmd+space", "cmd+shift+n", "ctrl+tab".
+    static func keyCombo(for name: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+        let parts = name.lowercased().split(separator: "+", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let last = parts.last, !last.isEmpty, let code = keycode(for: last) else { return nil }
+        var flags: CGEventFlags = []
+        for modifier in parts.dropLast() {
+            switch modifier {
+            case "cmd", "command", "⌘": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "option", "opt", "alt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            default: return nil
+            }
+        }
+        return (code, flags)
+    }
+
     /// Maps the prompt's key names to virtual keycodes.
     static func keycode(for name: String) -> CGKeyCode? {
+        let letters: [Character: CGKeyCode] = [
+            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11,
+            "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35,
+            "l": 37, "j": 38, "k": 40, "n": 45, "m": 46]
+        if name.count == 1, let ch = name.lowercased().first, let code = letters[ch] { return code }
         switch name.lowercased() {
         case "return", "enter": return 36
         case "tab": return 48
@@ -216,5 +314,15 @@ public final class ActionExecutor: @unchecked Sendable {
         case "pagedown": return 121
         default: return nil
         }
+    }
+}
+
+/// Marks input the agent posted itself.
+enum SyntheticEvent {
+    static let marker: Int64 = 0x5153_4B59   // "QSKY"
+    static func isOurs(_ event: CGEvent?) -> Bool {
+        guard let event else { return false }
+        return event.getIntegerValueField(.eventSourceUserData) == marker
+            || event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier)
     }
 }

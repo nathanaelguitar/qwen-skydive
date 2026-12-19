@@ -34,9 +34,13 @@ public struct AgentAction: Sendable, Codable {
     public var key: String?
     public var amount: Double?
     public var duration: Double?
+    /// Set by the model on an irreversible step (send, delete, buy, post):
+    /// a short description of what is about to happen. The app gives the user
+    /// a few seconds to cancel before firing it.
+    public var confirm: String?
 
     enum CodingKeys: String, CodingKey {
-        case kind, text, key, amount, duration
+        case kind, text, key, amount, duration, confirm
         case point2D = "point_2d"
     }
 }
@@ -44,8 +48,26 @@ public struct AgentAction: Sendable, Codable {
 /// The strict JSON schema Qwen4 must answer with.
 public struct AgentResponse: Sendable, Codable {
     public var thought: String
+    /// What the model says to the person: plain words, addressed to them.
+    public var message: String?
     public var status: AgentStatus
     public var actions: [AgentAction]
+
+    /// The text for the person. The model's private "thought" is shown only when it reads like
+    /// something said to them; reasoning about "the user" never reaches the screen.
+    public var shown: String {
+        func clean(_ s: String?) -> String? {
+            let t = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        if let m = clean(message) { return m }
+        if let t = clean(thought), !t.lowercased().hasPrefix("the user"), !t.lowercased().contains("the user ") { return t }
+        switch status {
+        case .acting: return "Working on it…"
+        case .done: return "Done."
+        case .needInput: return "What would you like me to do on your screen?"
+        }
+    }
 }
 
 /// A conversation turn. Exactly one of `text` / `videoBase64` is set for

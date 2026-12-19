@@ -38,6 +38,11 @@ final class FrameRing: @unchecked Sendable {
 
     /// The most recent frame, if any. Used to keep a clip alive when the
     /// screen is static and SCStream stops delivering images.
+    func removeAll() {
+        lock.lock(); defer { lock.unlock() }
+        entries.removeAll()
+    }
+
     func latest() -> Entry? {
         lock.lock(); defer { lock.unlock() }
         return entries.last
@@ -63,6 +68,39 @@ final class H264ClipEncoder: @unchecked Sendable {
     private var finished = false
 
     enum EncoderError: Error { case writerSetup, appendFailed }
+
+    deinit {
+        // Every exit path, including setup/append/finish failures, ends here.
+        Self.untrack(outputURL)
+        try? FileManager.default.removeItem(at: outputURL)
+    }
+
+    /// Removes this app's leftover clip files (quit mid-encode, crash). Only files
+    /// named qwen-skydive-*.mp4 that are at least `olderThan` seconds old.
+    /// Clips this process is encoding right now (a quit must not leave them behind,
+    /// and must not touch another process's files).
+    nonisolated(unsafe) private static var inFlight = Set<URL>()
+    private static let inFlightLock = NSLock()
+    private static func untrack(_ url: URL) { inFlightLock.withLock { _ = inFlight.remove(url) } }
+    static func removeOwnInFlightClips() {
+        inFlightLock.lock(); let mine = inFlight; inFlight.removeAll(); inFlightLock.unlock()
+        for url in mine { try? FileManager.default.removeItem(at: url) }
+    }
+
+    static func removeLeftoverClips(olderThan seconds: TimeInterval) {
+        let dir = FileManager.default.temporaryDirectory
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []
+        for f in files where f.pathExtension == "mp4" {
+            // Exactly this encoder's naming: qwen-skydive-<UUID>.mp4, a regular file
+            // whose age is known. Anything else in the shared temp folder is not ours.
+            let name = f.deletingPathExtension().lastPathComponent
+            guard name.hasPrefix("qwen-skydive-"), UUID(uuidString: String(name.dropFirst("qwen-skydive-".count))) != nil,
+                  let values = try? f.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true, let modified = values.contentModificationDate else { continue }
+            if Date().timeIntervalSince(modified) >= seconds { try? FileManager.default.removeItem(at: f) }
+        }
+    }
 
     init(width: Int, height: Int, fps: Double) throws {
         self.outputURL = FileManager.default.temporaryDirectory
@@ -100,7 +138,11 @@ final class H264ClipEncoder: @unchecked Sendable {
                 kCVPixelBufferPixelFormatTypeKey as String:
                     Int(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
             ])
+        // Tracked only once setup succeeded: a throwing init never reaches deinit,
+        // so nothing it tracked could be released.
+        Self.track(outputURL)
     }
+    private static func track(_ url: URL) { inFlightLock.withLock { _ = inFlight.insert(url) } }
 
     func start() throws {
         guard writer.startWriting() else { throw EncoderError.writerSetup }
@@ -137,7 +179,10 @@ final class H264ClipEncoder: @unchecked Sendable {
                 }
             }
         }
-        defer { try? FileManager.default.removeItem(at: outputURL) }
+        defer {
+            try? FileManager.default.removeItem(at: outputURL)
+            Self.untrack(outputURL)
+        }
         return try Data(contentsOf: outputURL)
     }
 }
@@ -168,6 +213,8 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var lastSendDate = Date.distantPast
     /// Last frame seen, kept so a static screen can still produce a clip.
     private var lastTargetBuffer: CVPixelBuffer?
+    /// Only true between start() and stop(); samples outside that are dropped.
+    private var activeStream: SCStream?
 
     public enum RecorderError: Error, CustomStringConvertible {
         case noDisplay
@@ -202,7 +249,24 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     // MARK: Lifecycle
 
+    /// Forgets everything seen so far, so a new session can never plan from
+    /// the previous session's last frame.
+    private func resetCaptureState() {
+        ring.removeAll()
+        stateLock.lock()
+        lastTargetBuffer = nil
+        previousLuma = nil
+        activeStream = nil
+        realFrameDate = nil
+        streamSignalDate = nil
+        screenUnavailable = false
+        significantSinceLastSend = false
+        lastSendDate = Date.distantPast
+        stateLock.unlock()
+    }
+
     public func start() async throws {
+        resetCaptureState()
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -248,37 +312,114 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
 
         let newStream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
         try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
-        try await newStream.startCapture()
+        // Active before capture starts, so the very first frame is kept; a
+        // failed start rolls it back.
+        stateLock.withLock { activeStream = newStream }
+        do {
+            try await newStream.startCapture()
+        } catch {
+            stateLock.withLock { activeStream = nil }
+            // A sample already in flight must not survive into a retry.
+            captureQueue.sync {}
+            resetCaptureState()
+            throw error
+        }
         stream = newStream
     }
 
     public func stop() async {
         guard let stream else { return }
         self.stream = nil
+        stateLock.withLock { activeStream = nil }
         try? await stream.stopCapture()
+        // Let any sample already being processed finish, then clear, so nothing
+        // from this stream can land in the next session.
+        captureQueue.sync {}
+        resetCaptureState()
     }
 
     // MARK: SCStream delegate / output
 
+    private static func captureDate(of sampleBuffer: CMSampleBuffer, fallback: Date) -> Date {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid else { return fallback }
+        let age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), pts))
+        guard age.isFinite, age >= 0 else { return fallback }
+        return fallback.addingTimeInterval(-age)   // a delayed frame keeps its true (old) time
+    }
+
+    private static func frameStatus(of sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int else { return nil }
+        return SCFrameStatus(rawValue: raw)
+    }
+
     public nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
+        stateLock.lock(); let current = activeStream; stateLock.unlock()
+        guard current === stream else { return }
+        // Only an explicit "idle" status proves the screen is unchanged: blank,
+        // suspended or stopped samples say nothing about what is on screen.
+        let status = Self.frameStatus(of: sampleBuffer)
+        if status == .idle {
+            // An idle notice does not bring back a screen that was unavailable: only a
+            // real frame (new pixels) does, so pre-suspension pixels are never reused.
+            let signalAt = Self.captureDate(of: sampleBuffer, fallback: Date())
+            stateLock.withLock { streamSignalDate = signalAt }
+        } else if let status, status == .blank || status == .suspended || status == .stopped {
+            // The screen is not being delivered (locked, asleep, stopped): what is in
+            // the ring is stale until a real or idle frame arrives again.
+            stateLock.withLock { screenUnavailable = true; interruptions += 1 }
+            return   // whatever pixels such a sample carries are not the live screen
+        }
         // SCStream sends idle notifications with no image when nothing has
         // changed. Keep the previous frame rather than dropping the sample so
         // a settled screen still has a clip to send.
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+        let image = CMSampleBufferGetImageBuffer(sampleBuffer)
+        guard let pixelBuffer = image,
               let target = downsampledBuffer(from: pixelBuffer)
         else {
-            if let last = lastTargetBuffer { ring.append(.init(buffer: last, at: Date())) }
+            if image != nil {
+                // A frame WITH pixels that could not be converted is a changed screen we
+                // cannot see, not an unchanged one: never keep showing the old pixels.
+                stateLock.withLock { screenUnavailable = true; interruptions += 1 }
+                return
+            }
+            stateLock.lock(); let last = lastTargetBuffer; stateLock.unlock()
+            if let last { ring.append(.init(buffer: last, at: Date())) }
             return
         }
         let now = Date()
-        if let grid = lumaOf(target) { updateDelta(with: grid) }
-        lastTargetBuffer = target
+        // When the pixels were captured, not when this callback finished: a frame
+        // that was queued before an app switch must not look newer than the switch.
+        let capturedAt = Self.captureDate(of: sampleBuffer, fallback: now)
+        let significant = lumaOf(target).map { updateDelta(with: $0) } ?? false
+        stateLock.lock(); lastTargetBuffer = target; stateLock.unlock()
         ring.append(.init(buffer: target, at: now))
+        // Published only after the pixels are in the ring: a waiter that sees this
+        // time or count and snapshots the ring must find the frame there.
+        stateLock.withLock {
+            realFrameDate = capturedAt; screenUnavailable = false
+            if significant { significantChanges += 1 }
+        }
     }
 
     public nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         FileHandle.standardError.write(Data("skydive: capture stream stopped: \(error.localizedDescription)\n".utf8))
+        // Only the stream in use counts; its frames are stale from here on.
+        // Mark it dead right now (the live-action guard reads this); the frames
+        // are cleared afterwards on the capture queue.
+        let wasActive = stateLock.withLock { () -> Bool in
+            guard activeStream === stream else { return false }
+            activeStream = nil
+            return true
+        }
+        // Only if no newer stream has started since: it must keep its own state.
+        if wasActive {
+            captureQueue.async { [self] in
+                if stateLock.withLock({ activeStream == nil }) { resetCaptureState() }
+            }
+        }
     }
 
     // MARK: Frame pipeline (capture queue only)
@@ -320,9 +461,13 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// Compares this frame's luma grid against the previous one and flags a
     /// significant change when the mean absolute difference exceeds the
     /// threshold. Runs on the capture queue only.
-    private func updateDelta(with grid: [UInt8]) {
-        defer { previousLuma = grid }
-        guard let previous = previousLuma, previous.count == grid.count else { return }
+    @discardableResult
+    private func updateDelta(with grid: [UInt8]) -> Bool {
+        stateLock.lock()
+        let previous = previousLuma
+        previousLuma = grid
+        stateLock.unlock()
+        guard let previous, previous.count == grid.count else { return false }
         var total = 0
         for index in 0..<grid.count {
             total += abs(Int(grid[index]) - Int(previous[index]))
@@ -330,8 +475,43 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
         let mean = Double(total) / Double(grid.count)
         if mean > config.deltaThreshold {
             stateLock.lock(); significantSinceLastSend = true; stateLock.unlock()
+            return true
         }
+        return false
     }
+
+    /// Counts large on-screen changes since the app started (never reset, so two
+    /// readings can be compared to see whether the screen moved in between).
+    public var significantChangeCount: Int { stateLock.withLock { significantChanges } }
+    private var significantChanges = 0
+    private var snapshotChanges = 0
+    /// The newest luma grid when the last clip was snapshotted: the screen the plan was made from.
+    private var snapshotLuma: [UInt8]?
+    /// Whether the screen around a click target (0..1000 coordinates) differs from the screen the
+    /// plan was made from. Motion elsewhere (a terminal scrolling, a video) does not count: only
+    /// the control about to be clicked has to still be what the model saw.
+    public func targetChanged(around point: [Double]) -> Bool {
+        guard point.count == 2, point.allSatisfy({ $0.isFinite }) else { return false }
+        let px = min(1000, max(0, point[0])), py = min(1000, max(0, point[1]))
+        let (before, now) = stateLock.withLock { (snapshotLuma, previousLuma) }
+        guard let before, let now else { return false }
+        guard before.count == now.count, now.count == lumaGridWidth * lumaGridHeight else { return true }
+        let cx = Int((px / 1000.0 * Double(lumaGridWidth)).rounded())
+        let cy = Int((py / 1000.0 * Double(lumaGridHeight)).rounded())
+        let x0 = max(0, cx - 12), x1 = min(lumaGridWidth - 1, cx + 12)
+        let y0 = max(0, cy - 7), y1 = min(lumaGridHeight - 1, cy + 7)
+        guard x0 <= x1, y0 <= y1 else { return false }
+        var total = 0, count = 0
+        for y in y0...y1 {
+            for x in x0...x1 {
+                total += abs(Int(now[y * lumaGridWidth + x]) - Int(before[y * lumaGridWidth + x]))
+                count += 1
+            }
+        }
+        return Double(total) / Double(max(1, count)) > 12
+    }
+    /// significantChangeCount at the moment the last clip's frames were snapshotted.
+    public var snapshotChangeCount: Int { stateLock.withLock { snapshotChanges } }
 
     // MARK: Trigger + clip assembly (agent loop)
 
@@ -351,8 +531,26 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     /// Assembles the last 1.0-1.5 s of frames into an in-memory H.264 MP4.
+    /// False once the capture stream has stopped or failed: nothing on screen is current.
+    /// When the last frame with NEW pixels arrived (repeated idle frames don't count).
+    public var latestFrameDate: Date? { stateLock.withLock { realFrameDate } }
+    private var realFrameDate: Date?
+    /// Last time ScreenCaptureKit delivered anything (new pixels or an "unchanged" notice).
+    private var streamSignalDate: Date?
+    public var latestStreamSignalDate: Date? { stateLock.withLock { streamSignalDate } }
+    public var isCaptureAlive: Bool { stateLock.withLock { activeStream != nil && !screenUnavailable } }
+    private var screenUnavailable = false
+    /// Counts blank/suspended/stopped interruptions; a plan made before one is stale
+    /// even after capture recovers.
+    private var interruptions = 0
+    public var interruptionCount: Int { stateLock.withLock { interruptions } }
+
     public func captureClip() async throws -> Data {
         let maxFrames = Int((config.clipMaxSeconds * config.fps).rounded())
+        // The change counter is read BEFORE the frames: a change that lands in between
+        // is then counted but possibly also in the video, which can only cancel a step
+        // needlessly, never let a changed screen through.
+        stateLock.withLock { snapshotChanges = significantChanges; snapshotLuma = previousLuma }
         var frames = ring.snapshot(seconds: config.clipMaxSeconds, maxFrames: maxFrames)
         if frames.count < 2 {
             // Static screen with nothing delivered inside the window: reuse

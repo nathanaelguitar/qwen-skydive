@@ -17,7 +17,8 @@ public final class VoiceInputManager {
     nonisolated(unsafe) private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     nonisolated(unsafe) private var request: SFSpeechAudioBufferRecognitionRequest?
     nonisolated(unsafe) private var task: SFSpeechRecognitionTask?
-    private let onSteering: (String) -> Void
+    /// Receives a finished phrase and the mic generation it was heard in.
+    private let onSteering: (String, Int) -> Void
     nonisolated(unsafe) public private(set) var isListening = false
     /// True between `start()` and `stop()`. The recognizer restarts after
     /// silence or an error only while this is set, so a finished run never
@@ -28,7 +29,7 @@ public final class VoiceInputManager {
     /// one.
     nonisolated(unsafe) private var session = 0
 
-    public init(onSteering: @escaping @Sendable (String) -> Void) {
+    public init(onSteering: @escaping @Sendable (String, Int) -> Void) {
         self.onSteering = onSteering
     }
 
@@ -45,12 +46,17 @@ public final class VoiceInputManager {
             return
         }
         wantsListening = true
+        startGeneration += 1
+        let generation = startGeneration
         // The authorization handler does not run on the recognizer queue or
         // the main queue. Marking the closure `@Sendable` keeps it
         // non-isolated (no main-actor runtime check), and the explicit hop
         // re-enters the actor to do the work.
         SFSpeechRecognizer.requestAuthorization { @Sendable status in
             Task { @MainActor in
+                // A callback from an earlier on/off cycle is stale whatever it
+                // says: it must neither start listening nor report a failure.
+                guard generation == self.startGeneration, self.wantsListening else { return }
                 guard status == .authorized else {
                     self.report("skydive: speech recognition not authorized (\(status.rawValue)) — voice steering off.")
                     return
@@ -61,8 +67,16 @@ public final class VoiceInputManager {
         }
     }
 
+    /// Bumped on every start and stop so permission callbacks that belong to an
+    /// earlier on/off cycle cannot start a second recognition.
+    nonisolated(unsafe) private var startGeneration = 0
+    /// Identifies the current on/off cycle of the mic.
+    public var generationToken: Int { startGeneration }
+
     public func stop() {
         wantsListening = false
+        startGeneration += 1
+        session += 1   // late recognition results from before the stop are dropped
         task?.cancel()
         task = nil
         request = nil
@@ -78,14 +92,21 @@ public final class VoiceInputManager {
     }
 
     private func beginListening(with recognizer: SFSpeechRecognizer) {
-        guard wantsListening, !isListening, recognizer.isAvailable else { return }
+        guard wantsListening, !isListening else { return }
+        guard recognizer.isAvailable else {
+            report("skydive: speech recognizer unavailable — voice steering off.")
+            return
+        }
+        let generation = startGeneration
         AVAudioApplication.requestRecordPermission { @Sendable granted in
             Task { @MainActor in
+                // The mic may have been switched off while the permission prompt was up.
+                guard generation == self.startGeneration, self.wantsListening else { return }
                 guard granted else {
                     self.report("skydive: microphone permission denied — voice steering off.")
                     return
                 }
-                guard let recognizer = self.recognizer else { return }
+                guard !self.isListening, let recognizer = self.recognizer else { return }
                 self.runRecognition(with: recognizer)
             }
         }
@@ -142,14 +163,28 @@ public final class VoiceInputManager {
     /// phrase often keeps growing after it.
     private func receive(phrase: String, isFinal: Bool, ended: Bool, session: Int) {
         guard session == self.session else { return }
-        if isFinal, !phrase.isEmpty { onSteering(phrase) }
-        if ended { restartIfWanted() }
+        if isFinal, !phrase.isEmpty { onSteering(phrase, startGeneration) }
+        // The recognised phrase is delivered through a main-actor task queued by
+        // onSteering; restart after it, or a failed restart (which switches the mic
+        // off) could make that phrase be discarded.
+        if ended {
+            let generation = startGeneration
+            Task { @MainActor [weak self] in
+                // Still the same recognition session and mic cycle when it runs?
+                guard let self, session == self.session, generation == self.startGeneration else { return }
+                self.restartIfWanted()
+            }
+        }
     }
 
     private func restartIfWanted() {
         teardownEngine()
         isListening = false
-        guard wantsListening, let recognizer, recognizer.isAvailable else { return }
+        guard wantsListening else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            report("skydive: speech recognizer unavailable — voice steering off.")
+            return
+        }
         // A failed restart must not spin: the tap installation and engine
         // start report their own errors and leave `isListening` false.
         runRecognition(with: recognizer)
@@ -165,7 +200,17 @@ public final class VoiceInputManager {
         audioEngine.inputNode.removeTap(onBus: 0)
     }
 
+    /// Called when listening could not start or had to stop, so the UI can
+    /// show the mic as off.
+    public var onFailure: (@MainActor () -> Void)?
+
     private func report(_ message: String) {
         FileHandle.standardError.write(Data((message + "\n").utf8))
+        wantsListening = false
+        // A half-started engine must not keep its tap, or a retry would install
+        // a second one on the same bus and trap.
+        teardownEngine()
+        isListening = false
+        onFailure?()
     }
 }
