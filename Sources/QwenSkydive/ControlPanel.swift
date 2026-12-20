@@ -2,12 +2,12 @@ import AppKit
 import Foundation
 
 /// The visual part of the panel, separate from the window so it can be
-/// rendered offscreen for a visual check. 432x76: a 400x44 pill plus room for
+/// rendered offscreen for a visual check. 312x68: a 280x36 pill plus room for
 /// the glow.
 @MainActor
 final class PanelView: NSView {
-    static let size = NSSize(width: 432, height: 76)
-    static let pillHeight: CGFloat = 44
+    static let size = NSSize(width: 312, height: 68)
+    static let pillHeight: CGFloat = 36
 
     let field = NSTextField()
     let micButton = NSButton()
@@ -23,7 +23,7 @@ final class PanelView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
 
-        pill.frame = NSRect(x: 16, y: 16, width: 400, height: Self.pillHeight)
+        pill.frame = NSRect(x: 16, y: 16, width: 280, height: Self.pillHeight)
         pill.wantsLayer = true
         if let layer = pill.layer {
             layer.backgroundColor = NSColor(white: 0.09, alpha: 0.94).cgColor
@@ -37,44 +37,44 @@ final class PanelView: NSView {
         }
         addSubview(pill)
 
-        dot.frame = NSRect(x: 18, y: 17, width: 10, height: 10)
+        dot.frame = NSRect(x: 14, y: 14, width: 8, height: 8)
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = 5
+        dot.layer?.cornerRadius = 4
         pill.addSubview(dot)
 
-        field.frame = NSRect(x: 38, y: 10, width: 166, height: 24)
+        field.frame = NSRect(x: 30, y: 7, width: 100, height: 22)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 14, weight: .regular)
+        field.font = .systemFont(ofSize: 13, weight: .regular)
         field.textColor = .white
         field.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true
         pill.addSubview(field)
 
-        configure(micButton, symbol: "mic.fill", tint: NSColor.white.withAlphaComponent(0.8), x: 304)
-        configure(closeButton, symbol: "xmark", tint: NSColor.white.withAlphaComponent(0.55), x: 368, size: 24)
-        configure(stopButton, symbol: "stop.fill", tint: .black, x: 336)
+        configure(micButton, symbol: "mic.fill", tint: NSColor.white.withAlphaComponent(0.8), x: 224)
+        configure(closeButton, symbol: "xmark", tint: NSColor.white.withAlphaComponent(0.55), x: 254, size: 20)
+        configure(stopButton, symbol: "stop.fill", tint: .black, x: 252)
         stopButton.wantsLayer = true
         stopButton.layer?.backgroundColor = NSColor.white.cgColor
-        stopButton.layer?.cornerRadius = 13
+        stopButton.layer?.cornerRadius = 12
         stopButton.isHidden = true
-        configure(pauseButton, symbol: "pause.fill", tint: .black, x: 272)
+        configure(pauseButton, symbol: "pause.fill", tint: .black, x: 196)
         pauseButton.wantsLayer = true
         pauseButton.layer?.backgroundColor = NSColor.white.cgColor
-        pauseButton.layer?.cornerRadius = 13
+        pauseButton.layer?.cornerRadius = 12
         pauseButton.isHidden = true
 
-        previewTag.frame = NSRect(x: 206, y: 13, width: 62, height: 18)
+        previewTag.frame = NSRect(x: 134, y: 10, width: 56, height: 16)
         previewTag.isEditable = false
         previewTag.isBordered = false
         previewTag.drawsBackground = false
         previewTag.alignment = .center
-        previewTag.font = .systemFont(ofSize: 10, weight: .semibold)
+        previewTag.font = .systemFont(ofSize: 9, weight: .semibold)
         previewTag.textColor = NSColor.white.withAlphaComponent(0.55)
         previewTag.stringValue = "PREVIEW"
         previewTag.wantsLayer = true
-        previewTag.layer?.cornerRadius = 9
+        previewTag.layer?.cornerRadius = 8
         previewTag.layer?.borderWidth = 1
         previewTag.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
         pill.addSubview(previewTag)
@@ -85,10 +85,14 @@ final class PanelView: NSView {
 
     private let previewTag = NSTextField(labelWithString: "")
 
-    func setLive(_ live: Bool) { previewTag.isHidden = live }
+    func setLive(_ live: Bool) {
+        previewTag.isHidden = live
+        // Without the PREVIEW tag the text gets its room.
+        field.frame.size.width = live ? 160 : 100
+    }
     func setPaused(_ paused: Bool) {
         pauseButton.image = NSImage(systemSymbolName: paused ? "play.fill" : "pause.fill", accessibilityDescription: paused ? "Resume" : "Pause")?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
     }
 
     /// Resting look: a neutral dot and hairline border, no glow.
@@ -105,13 +109,13 @@ final class PanelView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func configure(_ button: NSButton, symbol: String, tint: NSColor, x: CGFloat, size: CGFloat = 26) {
+    private func configure(_ button: NSButton, symbol: String, tint: NSColor, x: CGFloat, size: CGFloat = 24) {
         button.frame = NSRect(x: x, y: (Self.pillHeight - size) / 2, width: size, height: size)
         button.isBordered = false
         button.bezelStyle = .regularSquare
         button.imagePosition = .imageOnly
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: symbol)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         button.contentTintColor = tint
         pill.addSubview(button)
     }
@@ -120,7 +124,7 @@ final class PanelView: NSView {
         field.placeholderAttributedString = NSAttributedString(
             string: text,
             attributes: [.foregroundColor: NSColor.white.withAlphaComponent(0.5),
-                         .font: NSFont.systemFont(ofSize: 14, weight: .regular)])
+                         .font: NSFont.systemFont(ofSize: 13, weight: .regular)])
     }
 
     func setAccent(_ color: NSColor) {
