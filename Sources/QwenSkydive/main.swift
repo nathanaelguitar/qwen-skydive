@@ -277,7 +277,7 @@ final class AgentLoop {
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                    object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.running else { return }
+                    guard let self, self.running, self.mainDisplayChanged() else { return }
                     self.stopReason = "The main display changed, so I stopped."
                     self.interrupt()
                 }
@@ -897,7 +897,8 @@ final class AgentLoop {
                 guard let self, let panel = self.panel else { return }
                 // The model saw the old primary display; actions would land on
                 // a different one. End a live run instead of guessing.
-                if self.running {
+                if self.running, self.mainDisplayChanged() {
+                    ActionLog.note("DISPLAY changed: main display id/bounds differ from the run's start")
                     self.stopReason = "The main display changed, so I stopped. Start the task again."
                     self.interrupt()
                 }
@@ -1155,6 +1156,8 @@ final class AgentLoop {
         captureRestarts = 0
         capturePlanInvalid = false
         userPaused = false
+        let mainID = CGMainDisplayID()
+        runDisplay = (mainID, CGDisplayBounds(mainID))
         pauseMenuItem?.title = "Pause"
         panel?.setPaused(false)
         sessionReady = false
@@ -1213,6 +1216,15 @@ final class AgentLoop {
     /// Paused by the user's own button (panel or menu bar), never by their input: the plan in
     /// flight is dropped, nothing acts until Resume, and the model replans from the screen then.
     private var userPaused = false
+    /// The main display as the run saw it. macOS posts "screen parameters changed" for many
+    /// harmless reasons (a Space or full-screen switch, the Dock, display sleep), so a run
+    /// stops only when the main display's identity or geometry really differs from this.
+    private var runDisplay: (id: CGDirectDisplayID, bounds: CGRect)?
+    private func mainDisplayChanged() -> Bool {
+        guard let start = runDisplay else { return false }
+        let id = CGMainDisplayID()
+        return id != start.id || CGDisplayBounds(id) != start.bounds
+    }
     private var pauseMenuItem: NSMenuItem?
 
     func togglePause() {
