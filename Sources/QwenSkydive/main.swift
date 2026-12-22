@@ -566,6 +566,25 @@ final class AgentLoop {
                 finish(status: "need_input", message: response.shown)
                 return
             case .acting:
+                // The model sometimes cannot tell that a click worked and plans the very same
+                // click again and again (the target ring then flashes in place). Let a retry
+                // or two through, then refuse and tell it to move on; after six, ask the user.
+                if let signature = Self.repeatSignature(response.actions) {
+                    if signature == lastActionSignature { repeatedActionCount += 1 }
+                    else { lastActionSignature = signature; repeatedActionCount = 1 }
+                } else {
+                    lastActionSignature = nil; repeatedActionCount = 0
+                }
+                if repeatedActionCount >= 6 {
+                    finish(status: "need_input",
+                           message: "I keep repeating the same step and nothing changes. Tell me what to do next.")
+                    return
+                }
+                if repeatedActionCount >= 3 {
+                    ActionLog.note("REPEAT x\(repeatedActionCount): same actions again, not run")
+                    client.injectUserText("(You have sent the exact same actions \(repeatedActionCount) times in a row, so they were not run again. If the clip shows they worked, take the NEXT step toward the goal. If they did not work, try something different, or return need_input.)")
+                    continue
+                }
                 // The user grabbed the mouse while this answer was in flight:
                 // drop it and re-plan from fresh video once they let go.
                 if Date() < pausedUntil { continue }
@@ -1165,6 +1184,8 @@ final class AgentLoop {
         captureRestarts = 0
         capturePlanInvalid = false
         userPaused = false
+        lastActionSignature = nil
+        repeatedActionCount = 0
         let mainID = CGMainDisplayID()
         runDisplay = (mainID, CGDisplayBounds(mainID))
         pauseMenuItem?.title = "Pause"
@@ -1235,6 +1256,19 @@ final class AgentLoop {
         return id != start.id || CGDisplayBounds(id) != start.bounds
     }
     private var pauseMenuItem: NSMenuItem?
+    private var lastActionSignature: String?
+    private var repeatedActionCount = 0
+
+    /// A fingerprint of a batch for the repeat guard; nil for batches that may legitimately
+    /// repeat (scrolling, key presses, waiting) so only clicks and typing are counted.
+    private static func repeatSignature(_ actions: [AgentAction]) -> String? {
+        guard actions.contains(where: { [.click, .doubleClick, .rightClick, .type].contains($0.kind) }),
+              !actions.contains(where: { $0.kind == .scroll }) else { return nil }
+        return actions.map { a in
+            let pt = (a.point2D ?? []).map { String(Int(($0.isFinite ? min(max($0, 0), 1000) : 0) / 20)) }.joined(separator: ",")
+            return "\(a.kind.rawValue)|\(pt)|\(a.text ?? "")|\(a.key ?? "")"
+        }.joined(separator: ";")
+    }
 
     func togglePause() {
         guard running, !interrupted else { return }
