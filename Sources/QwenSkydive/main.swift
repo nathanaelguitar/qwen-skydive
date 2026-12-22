@@ -232,6 +232,15 @@ final class AgentLoop {
                                  seconds: 8)
                     Permission.microphone.openSettings()
                 }
+                if self.panelMode && voice.dictationDisabled {
+                    if self.running { self.interrupt() }
+                    self.present(status: "need_input", points: [], telemetry: "",
+                                 message: "Turn on Dictation in System Settings → Keyboard → Dictation, then try the mic again.",
+                                 seconds: 8)
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
                 if self.panelMode && (speech == .denied || speech == .restricted) {
                     // Opening System Settings moves the foreground app: a running
                     // plan was made for the previous one, so end the run first.

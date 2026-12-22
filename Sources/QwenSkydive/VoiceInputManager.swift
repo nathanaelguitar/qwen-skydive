@@ -28,6 +28,10 @@ public final class VoiceInputManager {
     /// that was already replaced are ignored instead of tearing down the new
     /// one.
     nonisolated(unsafe) private var session = 0
+    private var rapidFailures = 0
+    /// True when the last failure was macOS Dictation being switched off.
+    public private(set) var dictationDisabled = false
+    private var sessionStartedAt = Date.distantPast
 
     public init(onSteering: @escaping @Sendable (String, Int) -> Void) {
         self.onSteering = onSteering
@@ -46,6 +50,7 @@ public final class VoiceInputManager {
             return
         }
         wantsListening = true
+        dictationDisabled = false
         startGeneration += 1
         let generation = startGeneration
         // The authorization handler does not run on the recognizer queue or
@@ -144,6 +149,7 @@ public final class VoiceInputManager {
 
         session += 1
         let thisSession = session
+        sessionStartedAt = Date()
         task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             guard let self else { return }
             // Extract Sendable values here; the result object itself must not
@@ -151,8 +157,12 @@ public final class VoiceInputManager {
             let phrase = result?.bestTranscription.formattedString ?? ""
             let isFinal = result?.isFinal ?? false
             let ended = error != nil || isFinal
+            let failure = error.map { e -> String in
+                let ns = e as NSError
+                return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+            }
             Task { @MainActor in
-                self.receive(phrase: phrase, isFinal: isFinal, ended: ended, session: thisSession)
+                self.receive(phrase: phrase, isFinal: isFinal, ended: ended, session: thisSession, failure: failure)
             }
         }
         isListening = true
@@ -161,9 +171,29 @@ public final class VoiceInputManager {
     /// Handles one recognition callback. Only a final result steers the run:
     /// acting on a partial would send half a sentence to the model, and the
     /// phrase often keeps growing after it.
-    private func receive(phrase: String, isFinal: Bool, ended: Bool, session: Int) {
+    private func receive(phrase: String, isFinal: Bool, ended: Bool, session: Int, failure: String?) {
         guard session == self.session else { return }
         if isFinal, !phrase.isEmpty { onSteering(phrase, startGeneration) }
+        if let failure {
+            ActionLog.note("VOICE recognition ended: \(failure)")
+            // Dictation switched off in System Settings: retrying can never work.
+            if failure.contains("kLSRErrorDomain 201") {
+                dictationDisabled = true
+                report("skydive: Siri and Dictation are disabled in System Settings — voice off.")
+                return
+            }
+            // A recognizer that fails again and again within moments would restart the audio
+            // engine in a tight loop (the orange menu-bar light flickers and nothing is ever
+            // heard). Give up after three quick failures in a row and say why.
+            if Date().timeIntervalSince(sessionStartedAt) < 2 { rapidFailures += 1 } else { rapidFailures = 0 }
+            if rapidFailures >= 3 {
+                rapidFailures = 0
+                report("skydive: speech recognition keeps failing (\(failure)) — voice off.")
+                return
+            }
+        } else if !phrase.isEmpty {
+            rapidFailures = 0
+        }
         // The recognised phrase is delivered through a main-actor task queued by
         // onSteering; restart after it, or a failed restart (which switches the mic
         // off) could make that phrase be discarded.
