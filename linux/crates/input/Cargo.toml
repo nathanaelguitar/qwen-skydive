@@ -1,0 +1,10 @@
+[package]
+name = "skydive-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-core = { path = "../core" }
+anyhow.workspace = true
+log.workspace = true

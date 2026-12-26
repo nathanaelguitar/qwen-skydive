@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/capture", "crates/input", "crates/ui", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["Qwen Skydive contributors"]
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+ureq = { version = "2", features = ["json"] }
+log = "0.4"
+x11rb = { version = "0.13", features = ["xtest", "xinput", "randr", "shm", "xkb", "allow-unsafe-code"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
