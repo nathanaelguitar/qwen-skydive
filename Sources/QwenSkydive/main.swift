@@ -370,6 +370,11 @@ final class AgentLoop {
             running = true
             interrupted = false
         }
+        // Command-line runs record the main display too, or the display-change stop could never fire.
+        if runDisplay == nil || !panelMode {
+            let mainID = CGMainDisplayID()
+            runDisplay = (mainID, CGDisplayBounds(mainID))
+        }
         failedRequests = 0
         executor.rearm()
         lastStatus = "acting"
@@ -566,7 +571,16 @@ final class AgentLoop {
                 finish(status: "need_input", message: response.shown)
                 return
             case .acting:
-                // The model sometimes cannot tell that a click worked and plans the very same
+                // The user grabbed the mouse while this answer was in flight:
+                // drop it and re-plan from fresh video once they let go.
+                if Date() < pausedUntil { continue }
+                // Seconds may have passed since the last check (model reply,
+                // countdown): re-validate right before acting.
+                // Also: if another app came to the front while the model thought (a
+                // dialog, a notification), or capture died, the plan is stale.
+                if killSwitchLost() || interrupted { break }
+                if liveActionBlocked() { if interrupted { break }; continue }
+                // Counted only for batches that will really run (after the checks above). The model sometimes cannot tell that a click worked and plans the very same
                 // click again and again (the target ring then flashes in place). Let a retry
                 // or two through, then refuse and tell it to move on; after six, ask the user.
                 if let signature = Self.repeatSignature(response.actions) {
@@ -585,15 +599,6 @@ final class AgentLoop {
                     client.injectUserText("(You have sent the exact same actions \(repeatedActionCount) times in a row, so they were not run again. If the clip shows they worked, take the NEXT step toward the goal. If they did not work, try something different, or return need_input.)")
                     continue
                 }
-                // The user grabbed the mouse while this answer was in flight:
-                // drop it and re-plan from fresh video once they let go.
-                if Date() < pausedUntil { continue }
-                // Seconds may have passed since the last check (model reply,
-                // countdown): re-validate right before acting.
-                // Also: if another app came to the front while the model thought (a
-                // dialog, a notification), or capture died, the plan is stale.
-                if killSwitchLost() || interrupted { break }
-                if liveActionBlocked() { if interrupted { break }; continue }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
                 let actions = Task { await executor.execute(response.actions) }
