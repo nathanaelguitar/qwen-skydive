@@ -66,8 +66,8 @@ prints a check (containers 0, sockets only X0, no leftover processes, no temp di
 
 ## Findings about the app
 
-* **Probable defect: crash on exit.** After a run concludes, `terminate()` calls `std::process::exit` while the UI thread is still
-  alive: `crates/app/src/agent.rs:1719`. The process then exits with SIGSEGV (exit code -11) in some runs (seen on the quick "hi" runs:
-  3 of the 6 "hi" runs in the last two suites, once in the final one). Not fixed (needs a decision on UI shutdown order).
+* **Fixed: crash on exit.** After a run concluded, `terminate()` called `std::process::exit` while the UI thread was still
+  drawing, and the process exited with SIGSEGV (exit code -11) in about half of the quick "hi" runs. `terminate()` now flushes
+  stdout/stderr and calls `libc::_exit` (`crates/app/src/agent.rs`); 8 of 8 follow-up "hi" runs exited with code 0.
 * The `open_app` fallback is wasteful when an app cannot start: the model retried the same `open_app` several times
   (repeat guard fired 5 times in t4), because `open_app` returns nothing the model can see.
