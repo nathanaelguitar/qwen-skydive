@@ -1294,7 +1294,7 @@ impl App {
             }
         };
         let last = [rec.latest_frame_instant(), rec.latest_stream_signal_instant()].into_iter().flatten().max();
-        if !stalled_since(last, at, skydive_capture::STALL_SECONDS) {
+        if !stalled_since(last, at, skydive_capture::stall_seconds()) {
             return false;
         }
         let action = {
@@ -1311,6 +1311,9 @@ impl App {
             self.interrupt();
             return true;
         }
+        let attempt = self.s().capture_restarts;
+        println!("skydive: capture stalled — restarting capture ({attempt} of 3)");
+        actionlog::note(&format!("CAPTURE stalled: restart {attempt} of 3"));
         client.inject_user_text("(Screen capture was restarted, so your remaining actions were not run. Plan again from the new screen.)");
         let restarted_at = Instant::now();
         let me = self.clone();
@@ -1336,7 +1339,7 @@ impl App {
                         return;
                     }
                     let seen = [rec.latest_frame_instant(), rec.latest_stream_signal_instant()].into_iter().flatten().max();
-                    if seen.is_some_and(|s| s >= restarted_at) {
+                    if restart_proved_healthy(rec.frames_captured(), seen, restarted_at) {
                         me.s().capture_restarts = 0;
                         return;
                     }
@@ -1592,6 +1595,7 @@ impl App {
         }
         cancel.cancel();
         executor.flush_and_cancel();
+        skydive_capture::cancel_encode(); // a wedged ffmpeg must not hold the stop hostage
         self.ui(UiCommand::ClearHud);
         println!("skydive: interrupt — in-flight request cancelled, action queue flushed.");
         actionlog::note(&format!("STOP (Esc twice, Stop, or shortcut) reason={}", reason.as_deref().unwrap_or("user")));

@@ -60,6 +60,13 @@ pub fn is_synthetic(xtest: &HashSet<u16>, deviceid: u16, sourceid: u16) -> bool 
     xtest.contains(&sourceid) || xtest.contains(&deviceid)
 }
 
+/// Whether an event counts as ours (and is ignored). Production: every XTEST event is ours. With
+/// the `test-xtest-input` feature (`accept_foreign_xtest`), an XTEST event is ours only while the
+/// Executor is injecting (`injected_recently`), so a test harness' xdotool input is "a person".
+pub fn counts_as_ours(device_is_xtest: bool, injected_recently: bool, accept_foreign_xtest: bool) -> bool {
+    device_is_xtest && (!accept_foreign_xtest || injected_recently)
+}
+
 /// One raw input event, already classified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RawKind {
@@ -176,7 +183,11 @@ fn run_once(mask: XIEventMask, s: &Shared, handler: &mut dyn FnMut(RawInput)) ->
                     *devs = d; // a device we have not seen: it may be new (e.g. a hot-plugged one)
                 }
             }
-            is_synthetic(&devs.xtest, deviceid, sourceid)
+            counts_as_ours(
+                is_synthetic(&devs.xtest, deviceid, sourceid),
+                crate::own_window::recent(),
+                crate::TEST_XTEST_INPUT,
+            )
         };
         let raw = match ev {
             Event::XinputRawKeyPress(e) => {
@@ -347,6 +358,37 @@ mod tests {
         let mut d = DoubleEsc::new();
         assert!(!d.press(5.0));
         assert!(!d.press(4.9));
+    }
+
+    #[test]
+    fn production_rule_ignores_every_xtest_event() {
+        // feature off: any XTEST event is ours, injection window or not
+        assert!(counts_as_ours(true, false, false));
+        assert!(counts_as_ours(true, true, false));
+        assert!(!counts_as_ours(false, false, false));
+        assert!(!counts_as_ours(false, true, false));
+    }
+
+    #[test]
+    fn test_rule_accepts_foreign_xtest_outside_the_injection_window() {
+        assert!(!counts_as_ours(true, false, true)); // a harness' xdotool: counts as a person
+        assert!(counts_as_ours(true, true, true)); // inside our own injection window: ours
+        assert!(!counts_as_ours(false, true, true)); // a real device is never ours
+    }
+
+    #[test]
+    fn the_compiled_default_matches_the_feature() {
+        assert_eq!(crate::TEST_XTEST_INPUT, cfg!(feature = "test-xtest-input"));
+        #[cfg(not(feature = "test-xtest-input"))]
+        {
+            crate::own_window::mark();
+            assert!(!crate::own_window::recent());
+        }
+        #[cfg(feature = "test-xtest-input")]
+        {
+            crate::own_window::mark();
+            assert!(crate::own_window::recent());
+        }
     }
 
     #[test]

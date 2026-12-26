@@ -12,6 +12,17 @@ path = "src/lib.rs"
 name = "qwen-skydive"
 path = "src/main.rs"
 
+[[bin]]
+# TEST ONLY: same program with the `test-xtest-input` feature. Built only with
+# `--features test-xtest-input` (see linux/e2e); never ship it.
+name = "qwen-skydive-e2e"
+path = "src/main_e2e.rs"
+required-features = ["test-xtest-input"]
+
+[features]
+default = []
+test-xtest-input = ["skydive-input/test-xtest-input", "skydive-capture/test-hooks"]
+
 [dependencies]
 skydive-core = { path = "../core" }
 skydive-capture = { path = "../capture" }

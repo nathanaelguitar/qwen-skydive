@@ -243,6 +243,15 @@ pub fn stalled_since(last: Option<Instant>, reference: Instant, limit: f64) -> b
     }
 }
 
+/// Whether a capture restart proved capture healthy (so the restart counter may reset). `restart()`
+/// grabs the first frame itself, synchronously, which says nothing about a hung worker thread: only
+/// a frame the worker delivered afterwards (`frames_since_restart` >= 2) taken at or after
+/// `restarted_at` counts. Without this a capture that hangs again after every restart reset the
+/// counter each time and was restarted forever instead of stopping on the 4th stall.
+pub fn restart_proved_healthy(frames_since_restart: u64, newest: Option<Instant>, restarted_at: Instant) -> bool {
+    frames_since_restart >= 2 && newest.is_some_and(|n| n >= restarted_at)
+}
+
 /// Counter for plans refused because the screen kept changing; returns true when the run must stop.
 pub fn stale_replan_step(count: &mut u32) -> bool {
     *count += 1;
@@ -470,6 +479,19 @@ mod tests {
         assert_eq!(stall_step(&mut n, true), StallAction::Restart);
         assert_eq!(stall_step(&mut n, true), StallAction::Restart);
         assert_eq!(stall_step(&mut n, true), StallAction::Stop);
+    }
+
+    #[test]
+    fn restart_is_healthy_only_when_the_worker_delivered_a_frame() {
+        let t = Instant::now();
+        let later = t + Duration::from_millis(300);
+        // the synchronous first frame of restart() alone (frames == 1) proves nothing
+        assert!(!restart_proved_healthy(1, Some(later), t));
+        assert!(!restart_proved_healthy(0, None, t));
+        // a worker frame after the restart does
+        assert!(restart_proved_healthy(2, Some(later), t));
+        // a frame from before the restart does not
+        assert!(!restart_proved_healthy(5, Some(t), later));
     }
 
     #[test]

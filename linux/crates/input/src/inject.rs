@@ -56,12 +56,14 @@ impl Injector {
     }
 
     fn fake(&self, type_: u8, detail: u8, x: i16, y: i16) -> Result<(), String> {
+        crate::own_window::mark();
         xtest::fake_input(&self.conn, type_, detail, 0, self.root, x, y, 0).map_err(err)?;
         Ok(())
     }
 
     /// Flushes the request buffer.
     pub fn flush(&self) -> Result<(), String> {
+        crate::own_window::mark();
         self.conn.flush().map_err(err)
     }
 

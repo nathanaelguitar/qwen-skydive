@@ -13,7 +13,7 @@ mod encode;
 mod pure;
 mod x11;
 
-pub use encode::{encode as encode_clip, ffmpeg_available, ffmpeg_path};
+pub use encode::{cancel_encode, encode as encode_clip, ffmpeg_available, ffmpeg_path};
 pub use pure::{is_stalled, GRID_H, GRID_W};
 pub use x11::DisplayInfo;
 
@@ -27,6 +27,23 @@ use std::time::{Duration, Instant};
 
 /// Seconds of capture silence after which the app should restart capture (Swift: 30 s).
 pub const STALL_SECONDS: f64 = 30.0;
+
+/// The stall limit in seconds: [`STALL_SECONDS`], except in a `test-hooks` build where the
+/// environment variable `SKYDIVE_TEST_STALL_SECONDS` may shorten it for end-to-end tests.
+pub fn stall_seconds() -> f64 {
+    #[cfg(feature = "test-hooks")]
+    if let Some(v) = std::env::var("SKYDIVE_TEST_STALL_SECONDS").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| *v > 0.0) {
+        return v;
+    }
+    STALL_SECONDS
+}
+
+/// `test-hooks` only: true while the freeze file exists (the worker then grabs nothing).
+#[cfg(feature = "test-hooks")]
+fn test_frozen() -> bool {
+    std::env::var_os("SKYDIVE_TEST_FREEZE_FILE").is_some_and(|p| std::path::Path::new(&p).exists())
+}
+
 const RING_CAPACITY: usize = 16;
 
 #[derive(Clone)]
@@ -253,7 +270,7 @@ impl Recorder {
     pub fn stalled_at(&self, reference: Instant) -> bool {
         let s = lock(&self.shared.state);
         let last = [s.real_frame, s.signal].into_iter().flatten().max();
-        is_stalled(last, reference, STALL_SECONDS)
+        is_stalled(last, reference, stall_seconds())
     }
 
     /// True while capture runs and the screen is available.
@@ -335,6 +352,10 @@ fn run(shared: Arc<Shared>, cfg: Config, stop: Arc<AtomicBool>, mut conn: Option
         let now = Instant::now();
         if next < now {
             next = now + period;
+        }
+        #[cfg(feature = "test-hooks")]
+        if test_frozen() {
+            continue;
         }
         if conn.is_none() {
             if last_connect.elapsed() < Duration::from_secs(1) {

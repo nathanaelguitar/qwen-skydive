@@ -9,3 +9,13 @@ skydive-core = { path = "../core" }
 anyhow.workspace = true
 log.workspace = true
 x11rb.workspace = true
+
+[features]
+default = []
+# !!! TEST ONLY. NEVER ENABLE IN A RELEASE OR A SHIPPED BUILD. !!!
+# Makes the kill switch (Esc twice) and the input monitor accept XTEST input from OTHER X clients
+# (xdotool, a test harness): only XTEST events inside the Executor's own injection window are still
+# treated as "ours". Without it every XTEST event is ignored, which is the production safety rule.
+# Used by linux/e2e on a throwaway Xvfb, where XTEST is the only way to simulate a person.
+# A release (non-debug_assertions) build with this feature fails to compile.
+test-xtest-input = []
