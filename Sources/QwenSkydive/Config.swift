@@ -22,6 +22,8 @@ public enum ActionKind: String, Sendable, Codable {
     case keyPress = "key_press"
     case scroll
     case wait
+    /// Launches (or brings forward) an app by name; `text` is the name.
+    case openApp = "open_app"
 }
 
 /// One batched UI step returned by Qwen4. `point_2d` uses the model's

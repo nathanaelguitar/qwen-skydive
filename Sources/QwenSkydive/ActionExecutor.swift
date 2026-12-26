@@ -148,12 +148,54 @@ public final class ActionExecutor: @unchecked Sendable {
             if let key = action.key, let combo = Self.keyCombo(for: key) { fireKey(keycode: combo.code, flags: combo.flags) }
         case .scroll:
             scroll(amount: action.amount ?? 0)
+        case .openApp:
+            await openApp(named: action.text ?? "")
         case .wait:
             let seconds = min(max(action.duration ?? 0.5, 0.05), 10.0)
             // Sleeps are cancellation-aware: the kill switch must cut a wait
             // short, not let it run out its full duration.
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         }
+    }
+
+    /// Launches an app directly (no Spotlight typing): finds "<name>.app" in the usual folders,
+    /// or the default browser for "browser", and brings it to the front.
+    private func openApp(named raw: String) async {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count < 80, !name.contains("/") else { return }
+        guard config.live else { log(AgentAction(kind: .openApp), "open_app \(name)"); return }
+        let url = Self.appURL(named: name)
+        guard let url else { ActionLog.note("OPEN_APP \"\(name)\" not found"); return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in done.resume() }
+        }
+        try? await Task.sleep(nanoseconds: 700_000_000)   // let the window come up
+    }
+
+    static func appURL(named name: String) -> URL? {
+        let lower = name.lowercased()
+        if ["browser", "web browser", "the browser", "internet"].contains(lower),
+           let probe = URL(string: "https://example.com"),
+           let app = NSWorkspace.shared.urlForApplication(toOpen: probe) { return app }
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+                       "/Applications/Utilities", home + "/Applications"]
+        let wanted = lower.hasSuffix(".app") ? String(lower.dropLast(4)) : lower
+        for folder in folders {
+            guard let items = try? fm.contentsOfDirectory(atPath: folder) else { continue }
+            if let hit = items.first(where: { $0.lowercased() == wanted + ".app" }) {
+                return URL(fileURLWithPath: folder + "/" + hit)
+            }
+        }
+        for folder in folders {   // a unique "starts with" match: "chrome" -> Google Chrome handled below
+            guard let items = try? fm.contentsOfDirectory(atPath: folder) else { continue }
+            let hits = items.filter { $0.hasSuffix(".app") && $0.lowercased().contains(wanted) }
+            if hits.count == 1 { return URL(fileURLWithPath: folder + "/" + hits[0]) }
+        }
+        return nil
     }
 
     private func incrementPending() {

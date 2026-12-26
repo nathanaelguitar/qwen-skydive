@@ -1262,7 +1262,7 @@ final class AgentLoop {
     /// A fingerprint of a batch for the repeat guard; nil for batches that may legitimately
     /// repeat (scrolling, key presses, waiting) so only clicks and typing are counted.
     private static func repeatSignature(_ actions: [AgentAction]) -> String? {
-        guard actions.contains(where: { [.click, .doubleClick, .rightClick, .type].contains($0.kind) }),
+        guard actions.contains(where: { [.click, .doubleClick, .rightClick, .type, .openApp].contains($0.kind) }),
               !actions.contains(where: { $0.kind == .scroll }) else { return nil }
         return actions.map { a in
             let pt = (a.point2D ?? []).map { String(Int(($0.isFinite ? min(max($0, 0), 1000) : 0) / 20)) }.joined(separator: ",")

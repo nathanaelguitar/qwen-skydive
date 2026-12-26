@@ -32,6 +32,7 @@ enum ActionLog {
         case .keyPress: detail = action.key ?? ""
         case .scroll: detail = "amount \(action.amount ?? 0)"
         case .wait: detail = "\(action.duration ?? 0.5)s"
+        case .openApp: detail = "\"\(action.text ?? "")\"" 
         }
         let confirm = action.confirm.map { " [confirm: \($0)]" } ?? ""
         let line = "\(ISO8601DateFormatter().string(from: Date())) \(live ? "LIVE" : "preview") [\(app)] \(action.kind.rawValue) \(detail)\(confirm)\n"
