@@ -190,11 +190,19 @@ public final class ActionExecutor: @unchecked Sendable {
                 return URL(fileURLWithPath: folder + "/" + hit)
             }
         }
-        for folder in folders {   // a unique "starts with" match: "chrome" -> Google Chrome handled below
+        // A loose match ("chrome" -> Google Chrome) must be unique across ALL folders, and must
+        // start the name or one of its words, so "calc" never launches "Syncalc Pro" by accident.
+        var hits: [String] = []
+        for folder in folders {
             guard let items = try? fm.contentsOfDirectory(atPath: folder) else { continue }
-            let hits = items.filter { $0.hasSuffix(".app") && $0.lowercased().contains(wanted) }
-            if hits.count == 1 { return URL(fileURLWithPath: folder + "/" + hits[0]) }
+            for item in items where item.hasSuffix(".app") {
+                let base = String(item.dropLast(4)).lowercased()
+                if base.hasPrefix(wanted) || base.split(separator: " ").contains(where: { $0.hasPrefix(wanted) }) {
+                    hits.append(folder + "/" + item)
+                }
+            }
         }
+        if hits.count == 1 { return URL(fileURLWithPath: hits[0]) }
         return nil
     }
 
