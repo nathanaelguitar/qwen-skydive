@@ -458,6 +458,8 @@ impl SkydiveApp {
         if cd_cancel {
             self.cancel_countdown_by_user();
         }
+        // Publish before the events leave: the app reads the (now emptied) draft when it handles Submit.
+        crate::shared::publish(self.panel.visible, self.settings.open, &self.panel.text);
         for e in ev {
             self.send(e);
         }
@@ -503,6 +505,7 @@ impl eframe::App for SkydiveApp {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain(ctx);
+        crate::shared::publish(self.panel.visible, self.settings.open, &self.panel.text);
         let now = Instant::now();
         self.panel.tick(now);
         if self.hud.expire(now) {
@@ -528,6 +531,7 @@ impl eframe::App for SkydiveApp {
         self.paint_hud(ui, now);
         self.show_panel_viewport(&ctx, now);
         self.show_settings_viewport(&ctx, now);
+        crate::shared::publish(self.panel.visible, self.settings.open, &self.panel.text);
 
         // Keep animating only while something is moving.
         let mut next: Option<Duration> = None;

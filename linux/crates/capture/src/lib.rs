@@ -13,7 +13,7 @@ mod encode;
 mod pure;
 mod x11;
 
-pub use encode::{ffmpeg_available, ffmpeg_path};
+pub use encode::{encode as encode_clip, ffmpeg_available, ffmpeg_path};
 pub use pure::{is_stalled, GRID_H, GRID_W};
 pub use x11::DisplayInfo;
 

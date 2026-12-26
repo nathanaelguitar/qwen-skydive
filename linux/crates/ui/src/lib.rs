@@ -11,6 +11,51 @@ pub mod settings_ui;
 pub mod tray;
 pub mod x11util;
 
+/// Read-only mirrors of UI state that the app needs (Swift reads `panel.isVisible`, `panel.draft`
+/// and `setupWindow.isOpen` directly). Updated by the UI thread once per frame.
+pub mod shared {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    static PANEL_VISIBLE: AtomicBool = AtomicBool::new(false);
+    static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
+    static DRAFT: Mutex<String> = Mutex::new(String::new());
+
+    /// The panel is on screen.
+    pub fn panel_visible() -> bool {
+        PANEL_VISIBLE.load(Ordering::SeqCst)
+    }
+    /// The Settings window is open.
+    pub fn settings_open() -> bool {
+        SETTINGS_OPEN.load(Ordering::SeqCst)
+    }
+    /// The panel field's text, trimmed (`ControlPanel.draft`).
+    pub fn draft() -> String {
+        DRAFT.lock().unwrap_or_else(|e| e.into_inner()).trim().to_string()
+    }
+    pub(crate) fn publish(visible: bool, settings_open: bool, text: &str) {
+        PANEL_VISIBLE.store(visible, Ordering::SeqCst);
+        SETTINGS_OPEN.store(settings_open, Ordering::SeqCst);
+        let mut d = DRAFT.lock().unwrap_or_else(|e| e.into_inner());
+        if *d != text {
+            *d = text.to_string();
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn publish_is_readable_and_draft_trimmed() {
+            super::publish(true, true, "  hi 
+");
+            assert!(super::panel_visible() && super::settings_open());
+            assert_eq!(super::draft(), "hi");
+            super::publish(false, false, "");
+            assert!(!super::panel_visible() && !super::settings_open() && super::draft().is_empty());
+        }
+    }
+}
+
 use std::sync::mpsc::{Receiver, Sender};
 
 /// Commands from the application to the UI.

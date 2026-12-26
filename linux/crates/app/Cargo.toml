@@ -4,11 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "skydive_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "qwen-skydive"
 path = "src/main.rs"
 
 [dependencies]
 skydive-core = { path = "../core" }
+skydive-capture = { path = "../capture" }
+skydive-input = { path = "../input" }
+skydive-ui = { path = "../ui" }
 anyhow.workspace = true
 log.workspace = true
+serde_json.workspace = true

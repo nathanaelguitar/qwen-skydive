@@ -1,1 +1,5 @@
-fn main() { println!("qwen-skydive (linux): not wired yet"); }
+//! `qwen-skydive`: see the library crate.
+fn main() {
+    let code = skydive_app::real_main();
+    std::process::exit(code);
+}
