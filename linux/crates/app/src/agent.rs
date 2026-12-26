@@ -1716,7 +1716,14 @@ impl App {
         if let Some(r) = rec {
             r.stop();
         }
-        std::process::exit(status);
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        // `process::exit` runs atexit handlers and static destructors while the UI thread is still
+        // drawing; that raced and segfaulted in about half of the benchmark's short runs. Logs are
+        // written synchronously, so skipping the handlers loses nothing.
+        // SAFETY: `_exit` only ends the process; no Rust state is touched afterwards.
+        unsafe { libc::_exit(status) }
     }
 }
 
