@@ -24,12 +24,16 @@ pub struct InputStatus {
 impl InputStatus {
     /// True when the agent can click and type (the "Accessibility" permission on the Mac).
     pub fn can_inject(&self) -> bool {
-        self.display && self.xtest
+        // A Wayland session is refused for live runs: see `can_monitor`.
+        self.display && self.xtest && !self.wayland_session
     }
 
     /// True when Esc-twice and the shortcut can work (the "Input Monitoring" permission).
     pub fn can_monitor(&self) -> bool {
-        self.display && self.xinput2
+        // Under Wayland, XWayland delivers raw key events only while an X window has focus, so a
+        // kill switch that looks armed would be blind while a native Wayland app is in front.
+        // Live runs are therefore refused there; previews still work.
+        self.display && self.xinput2 && !self.wayland_session
     }
 }
 
@@ -47,7 +51,7 @@ pub fn describe(display: bool, xtest: bool, xinput2: bool, wayland: bool) -> Vec
         p.push("The X server has no XInput2, so Esc twice and your shortcut will not work from other apps.".to_string());
     }
     if wayland {
-        p.push("This is a Wayland session: clicks and keys only reach apps running through XWayland.".to_string());
+        p.push("This is a Wayland session: Esc twice and your shortcut cannot work there, so live runs are turned off (previews still work). Log in with \"Ubuntu on Xorg\" (or any X11 session) to let it act.".to_string());
     }
     p
 }
@@ -92,5 +96,19 @@ mod tests {
         assert_eq!(p.len(), 3);
         let s = InputStatus { display: true, xtest: false, xinput2: true, ..Default::default() };
         assert!(!s.can_inject() && s.can_monitor());
+    }
+}
+
+#[cfg(test)]
+mod wayland_gate_tests {
+    use super::*;
+
+    #[test]
+    fn wayland_session_refuses_live_control_but_x11_allows_it() {
+        let x11 = InputStatus { display: true, xtest: true, xinput2: true, wayland_session: false, problems: vec![] };
+        assert!(x11.can_inject() && x11.can_monitor());
+        let wl = InputStatus { wayland_session: true, ..x11 };
+        assert!(!wl.can_inject() && !wl.can_monitor());
+        assert!(describe(true, true, true, true).iter().any(|p| p.contains("live runs are turned off")));
     }
 }

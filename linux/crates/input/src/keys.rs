@@ -167,7 +167,31 @@ pub fn parse_combo(name: &str) -> Option<KeyCombo> {
             }
         }
     }
+    // Never let the model leave the session: ctrl+alt+F1..F24 switches to a text console (the
+    // screen goes away while the X connection stays up) and ctrl+alt+backspace/delete can kill
+    // the X server or log out.
+    if mods.contains(&Modifier::Ctrl)
+        && mods.contains(&Modifier::Alt)
+        && ((ks::F1..ks::F1 + 24).contains(&keysym) || keysym == ks::BACKSPACE || keysym == ks::DELETE)
+    {
+        return None;
+    }
     Some(KeyCombo { mods, keysym })
+}
+
+#[cfg(test)]
+mod session_escape_tests {
+    use super::*;
+
+    #[test]
+    fn console_switch_and_server_kill_combos_are_refused() {
+        for k in ["ctrl+alt+f1", "ctrl+alt+f3", "alt+ctrl+f12", "cmd+alt+f2", "ctrl+alt+backspace", "ctrl+alt+delete", "ctrl+alt+del"] {
+            assert!(parse_combo(k).is_none(), "{k} must be refused");
+        }
+        for k in ["ctrl+f1", "alt+f4", "ctrl+alt+t", "ctrl+alt+left", "f5", "ctrl+shift+n"] {
+            assert!(parse_combo(k).is_some(), "{k} must still work");
+        }
+    }
 }
 
 /// Keysym for one typed character; `None` for characters that cannot be typed

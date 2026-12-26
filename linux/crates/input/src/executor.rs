@@ -221,7 +221,10 @@ impl Executor {
         let Some(kind) = action.kind else { return };
         self.inner.pending.fetch_add(1, Ordering::SeqCst);
         let app = hooks.front_app().map(|a| a.name).unwrap_or_else(|| "?".into());
-        actionlog::record(action, self.inner.live, &app, false);
+        // There is no reliable "password field" signal on X11, so typed text is logged by length
+        // only unless the person opts in with SKYDIVE_LOG_TYPED=1 (for debugging their own runs).
+        let hide_typed = std::env::var_os("SKYDIVE_LOG_TYPED").is_none();
+        actionlog::record(action, self.inner.live, &app, hide_typed);
         match kind {
             ActionKind::Click => self.click(action, 1, 1),
             ActionKind::DoubleClick => self.click(action, 1, 2),
