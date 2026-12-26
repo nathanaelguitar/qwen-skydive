@@ -1,0 +1,18 @@
+[package]
+name = "skydive-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skydive-core = { path = "../core" }
+anyhow.workspace = true
+log.workspace = true
+x11rb.workspace = true
+
+[features]
+default = []
+# TEST ONLY (linux/e2e): env SKYDIVE_TEST_STALL_SECONDS shortens the stall limit and the file named by
+# SKYDIVE_TEST_FREEZE_FILE, while it exists, silences the capture worker thread (it stays alive but grabs
+# nothing), which simulates a hung capture. Never enable in a shipped build.
+test-hooks = []
