@@ -8,3 +8,13 @@ license.workspace = true
 skydive-core = { path = "../core" }
 anyhow.workspace = true
 log.workspace = true
+x11rb = { workspace = true, features = ["shape"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "default_fonts"] }
+ksni = { version = "0.4", features = ["blocking"] }
+
+[[example]]
+name = "ui-demo"
+path = "examples/ui-demo.rs"
+
+[dev-dependencies]
+env_logger = "0.11"

@@ -8,3 +8,4 @@ license.workspace = true
 skydive-core = { path = "../core" }
 anyhow.workspace = true
 log.workspace = true
+x11rb.workspace = true
