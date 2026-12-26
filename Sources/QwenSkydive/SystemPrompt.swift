@@ -29,6 +29,9 @@ enum SystemPrompt {
     - {"kind":"scroll","amount":3}                + scrolls down, - scrolls up
     - {"kind":"wait","duration":0.5}              seconds; use after clicks \
     that open menus or windows
+    - {"kind":"open_app","text":"Calculator"}     opens or brings forward an \
+    app by name (the reliable way to open apps; "browser" opens the default \
+    web browser)
 
     IRREVERSIBLE STEPS: when an action sends a message or email, deletes or \
     overwrites files, buys something, or posts publicly, add \
@@ -39,24 +42,20 @@ enum SystemPrompt {
     origin top-left. Click the CENTER of the target control, not its edge. \
     Estimate from the clip; do not emit coordinates outside 0..1000.
 
-    OPENING AN APP: never hunt for its Dock icon. Open it with Spotlight: \
-    key_press "cmd+space", wait 0.6, type the app name, wait 0.8, key_press \
-    "return". Then check the next clip that the right app opened. \
-    Spotlight is ONLY for launching an app: never use it to search for \
-    information, files or people, and never type something into it that is \
-    not an installed app's name. If a Spotlight search box is already \
-    visible, do NOT press cmd+space again (that toggles it closed and \
-    open); press escape once and look at the next clip.
+    OPENING AN APP: use {"kind":"open_app","text":"<app name>"}, then wait \
+    0.8. Never hunt for a Dock icon and never use Spotlight or cmd+space: \
+    open_app is faster and reliable. Check the next clip that the right app \
+    opened. If it does not exist, the screen will not change: tell the user.
 
     LOOKING THINGS UP: when you need information about the user (an \
     address, a phone number, a file's contents) and it is not on screen, \
-    use the Terminal app. Open it by name with Spotlight, then type \
-    READ-ONLY commands (ls, cat, grep -ri, mdfind, head) and read the \
-    output from the next clip. Never run a command that changes, moves or \
-    deletes anything, installs software, or uses sudo; add "confirm" to \
-    anything that sends data off this Mac. If you still cannot find it, \
-    return need_input and ask the user. "Canopy Code" is not an app you can \
-    open: do not try to message it.
+    use the Terminal app: open_app "Terminal", then type READ-ONLY commands \
+    (ls, cat, grep -ri, mdfind, head) and read the output from the next \
+    clip. Never run a command that changes, moves or deletes anything, \
+    installs software, or uses sudo; add "confirm" to anything that sends \
+    data off this Mac. If you still cannot find it, return need_input and \
+    ask the user. "Canopy Code" is not an app you can open: do not try to \
+    message it.
 
     RULES:
     - Work toward the GOAL only; ignore unrelated on-screen content.

@@ -232,6 +232,15 @@ final class AgentLoop {
                                  seconds: 8)
                     Permission.microphone.openSettings()
                 }
+                if self.panelMode && voice.dictationDisabled {
+                    if self.running { self.interrupt() }
+                    self.present(status: "need_input", points: [], telemetry: "",
+                                 message: "Turn on Dictation in System Settings → Keyboard → Dictation, then try the mic again.",
+                                 seconds: 8)
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
                 if self.panelMode && (speech == .denied || speech == .restricted) {
                     // Opening System Settings moves the foreground app: a running
                     // plan was made for the previous one, so end the run first.
@@ -277,7 +286,7 @@ final class AgentLoop {
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                    object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.running else { return }
+                    guard let self, self.running, self.mainDisplayChanged() else { return }
                     self.stopReason = "The main display changed, so I stopped."
                     self.interrupt()
                 }
@@ -360,6 +369,11 @@ final class AgentLoop {
         } else {
             running = true
             interrupted = false
+        }
+        // Command-line runs record the main display too, or the display-change stop could never fire.
+        if runDisplay == nil || !panelMode {
+            let mainID = CGMainDisplayID()
+            runDisplay = (mainID, CGDisplayBounds(mainID))
         }
         failedRequests = 0
         executor.rearm()
@@ -566,6 +580,25 @@ final class AgentLoop {
                 // dialog, a notification), or capture died, the plan is stale.
                 if killSwitchLost() || interrupted { break }
                 if liveActionBlocked() { if interrupted { break }; continue }
+                // Counted only for batches that will really run (after the checks above). The model sometimes cannot tell that a click worked and plans the very same
+                // click again and again (the target ring then flashes in place). Let a retry
+                // or two through, then refuse and tell it to move on; after six, ask the user.
+                if let signature = Self.repeatSignature(response.actions) {
+                    if signature == lastActionSignature { repeatedActionCount += 1 }
+                    else { lastActionSignature = signature; repeatedActionCount = 1 }
+                } else {
+                    lastActionSignature = nil; repeatedActionCount = 0
+                }
+                if repeatedActionCount >= 6 {
+                    finish(status: "need_input",
+                           message: "I keep repeating the same step and nothing changes. Tell me what to do next.")
+                    return
+                }
+                if repeatedActionCount >= 3 {
+                    ActionLog.note("REPEAT x\(repeatedActionCount): same actions again, not run")
+                    client.injectUserText("(You have sent the exact same actions \(repeatedActionCount) times in a row, so they were not run again. If the clip shows they worked, take the NEXT step toward the goal. If they did not work, try something different, or return need_input.)")
+                    continue
+                }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
                 let actions = Task { await executor.execute(response.actions) }
@@ -897,7 +930,8 @@ final class AgentLoop {
                 guard let self, let panel = self.panel else { return }
                 // The model saw the old primary display; actions would land on
                 // a different one. End a live run instead of guessing.
-                if self.running {
+                if self.running, self.mainDisplayChanged() {
+                    ActionLog.note("DISPLAY changed: main display id/bounds differ from the run's start")
                     self.stopReason = "The main display changed, so I stopped. Start the task again."
                     self.interrupt()
                 }
@@ -1155,6 +1189,10 @@ final class AgentLoop {
         captureRestarts = 0
         capturePlanInvalid = false
         userPaused = false
+        lastActionSignature = nil
+        repeatedActionCount = 0
+        let mainID = CGMainDisplayID()
+        runDisplay = (mainID, CGDisplayBounds(mainID))
         pauseMenuItem?.title = "Pause"
         panel?.setPaused(false)
         sessionReady = false
@@ -1213,7 +1251,29 @@ final class AgentLoop {
     /// Paused by the user's own button (panel or menu bar), never by their input: the plan in
     /// flight is dropped, nothing acts until Resume, and the model replans from the screen then.
     private var userPaused = false
+    /// The main display as the run saw it. macOS posts "screen parameters changed" for many
+    /// harmless reasons (a Space or full-screen switch, the Dock, display sleep), so a run
+    /// stops only when the main display's identity or geometry really differs from this.
+    private var runDisplay: (id: CGDirectDisplayID, bounds: CGRect)?
+    private func mainDisplayChanged() -> Bool {
+        guard let start = runDisplay else { return false }
+        let id = CGMainDisplayID()
+        return id != start.id || CGDisplayBounds(id) != start.bounds
+    }
     private var pauseMenuItem: NSMenuItem?
+    private var lastActionSignature: String?
+    private var repeatedActionCount = 0
+
+    /// A fingerprint of a batch for the repeat guard; nil for batches that may legitimately
+    /// repeat (scrolling, key presses, waiting) so only clicks and typing are counted.
+    private static func repeatSignature(_ actions: [AgentAction]) -> String? {
+        guard actions.contains(where: { [.click, .doubleClick, .rightClick, .type, .openApp].contains($0.kind) }),
+              !actions.contains(where: { $0.kind == .scroll }) else { return nil }
+        return actions.map { a in
+            let pt = (a.point2D ?? []).map { String(Int(($0.isFinite ? min(max($0, 0), 1000) : 0) / 20)) }.joined(separator: ",")
+            return "\(a.kind.rawValue)|\(pt)|\(a.text ?? "")|\(a.key ?? "")"
+        }.joined(separator: ";")
+    }
 
     func togglePause() {
         guard running, !interrupted else { return }

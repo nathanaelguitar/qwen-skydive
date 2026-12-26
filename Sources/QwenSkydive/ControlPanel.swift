@@ -277,6 +277,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.ignoresMouseEvents = passThrough
         view.stopButton.isHidden = !running || passThrough
         view.pauseButton.isHidden = !running || passThrough
+        // Nothing else shows during a click-through run, so the status text gets the room.
+        view.field.frame.size.width = passThrough ? 190 : (live ? 160 : 100)
         if !running { view.setPaused(false) }
         // The mic button cannot be reached safely either (a click would fall
         // through to the app below), so it is hidden too.
