@@ -29,5 +29,6 @@ skydive-capture = { path = "../capture" }
 skydive-input = { path = "../input" }
 skydive-ui = { path = "../ui" }
 anyhow.workspace = true
+libc = "0.2"
 log.workspace = true
 serde_json.workspace = true
