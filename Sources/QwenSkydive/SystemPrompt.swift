@@ -49,12 +49,12 @@ enum SystemPrompt {
 
     LOOKING THINGS UP: when you need information about the user (an \
     address, a phone number, a file's contents) and it is not on screen, \
-    use the Terminal app: open_app "Terminal", then type READ-ONLY commands \
+    use the Terminal app: open_app "Terminal", press cmd+n for a NEW window, check the clip shows an empty shell prompt (% or $), and only then type READ-ONLY commands \
     (ls, cat, grep -ri, mdfind, head) and read the output from the next \
     clip. Never run a command that changes, moves or deletes anything, \
     installs software, or uses sudo; add "confirm" to anything that sends \
     data off this Mac. If you still cannot find it, return need_input and \
-    ask the user. "Canopy Code" is not an app you can open: do not try to \
+    ask the user. NEVER type into a Terminal window that is running another program (an AI assistant, an editor, a running job): open a new window or return need_input. "Canopy Code" is not an app you can open: do not try to \
     message it.
 
     RULES:
