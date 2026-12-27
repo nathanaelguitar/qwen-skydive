@@ -71,6 +71,10 @@ struct State {
     user_paused: bool,
     run_display: Option<DisplayInfo>,
     repeat: RepeatGuard,
+    /// Batches that really ran this run, whether the done check was asked, typed-text counts.
+    ran_batches: usize,
+    done_checked: bool,
+    typed_counts: std::collections::HashMap<String, usize>,
     /// A batch is executing (Swift `currentActions != nil`).
     actions_running: bool,
     /// Set whenever the running batch is cancelled; read by the countdown (Swift `Task.isCancelled`).
@@ -213,6 +217,9 @@ impl App {
             user_paused: false,
             run_display: None,
             repeat: RepeatGuard::new(),
+            ran_batches: 0,
+            done_checked: false,
+            typed_counts: Default::default(),
             actions_running: false,
             batch_cancelled: false,
             pending_rings: None,
@@ -802,6 +809,9 @@ impl App {
             s.capture_plan_invalid = false;
             s.user_paused = false;
             s.repeat.reset();
+            s.ran_batches = 0;
+            s.done_checked = false;
+            s.typed_counts.clear();
             s.run_display = Some(skydive_capture::main_display());
             s.session_ready = false;
             s.pending_steering.clear();
@@ -1154,6 +1164,21 @@ impl App {
 
             match response.status {
                 Status::Done => {
+                    // After acting, ask once for a look at the newest frames before accepting.
+                    let ask = {
+                        let mut s = self.s();
+                        if s.ran_batches > 0 && !s.done_checked {
+                            s.done_checked = true;
+                            Some(s.ran_batches)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(n) = ask {
+                        actionlog::note(&format!("VERIFY: done after {n} batches, asking for a check"));
+                        client.inject_user_text("(Before finishing: look at the newest frames and check that the goal is really visible on screen, for example the right page or the exact text. If it is, answer done again. If not, keep going or return need_input.)");
+                        continue;
+                    }
                     println!("skydive: goal reported done.");
                     self.finish("done", &shown);
                     return LoopEnd::Concluded;
@@ -1195,6 +1220,29 @@ impl App {
                             break;
                         }
                         continue;
+                    }
+                    // A run that keeps acting without finishing is fighting something it cannot
+                    // fix (autocorrect, a dialog): stop and ask. Each distinct text of 3+
+                    // characters counts once per batch.
+                    let stuck = {
+                        let mut s = self.s();
+                        s.ran_batches += 1;
+                        let texts: std::collections::HashSet<String> = response
+                            .actions
+                            .iter()
+                            .filter(|a| a.kind == Some(skydive_core::types::ActionKind::Type))
+                            .map(|a| a.text.clone().unwrap_or_default().to_lowercase())
+                            .filter(|t| t.chars().count() >= 3)
+                            .collect();
+                        for t in texts {
+                            *s.typed_counts.entry(t).or_insert(0) += 1;
+                        }
+                        s.typed_counts.values().any(|&c| c >= 4) || s.ran_batches > 80
+                    };
+                    if stuck {
+                        actionlog::note("NO_PROGRESS: going around in circles");
+                        self.finish("need_input", "I am going around in circles on this step. Tell me what to do next.");
+                        return LoopEnd::Concluded;
                     }
                     // The batch runs with the kill switch able to cancel it mid-action.
                     let executor = {
