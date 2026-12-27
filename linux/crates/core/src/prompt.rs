@@ -47,7 +47,7 @@ change: tell the user.
 
 LOOKING THINGS UP: when you need information about the user (an \
 address, a phone number, a file's contents) and it is not on screen, \
-use the Terminal app: open_app \"Terminal\", press cmd+n for a NEW window, check the clip shows an empty shell prompt (% or $), and only then type READ-ONLY commands \
+use the Terminal app: open_app \"Terminal\", press ctrl+shift+n for a NEW window, check the clip shows an empty shell prompt (% or $), and only then type READ-ONLY commands \
 (ls, cat, grep -ri, find, locate, head) and read the output from the next \
 clip. Never run a command that changes, moves or deletes anything, \
 installs software, or uses sudo; add \"confirm\" to anything that sends \
