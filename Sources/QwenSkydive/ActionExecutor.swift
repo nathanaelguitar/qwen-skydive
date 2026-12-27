@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import AppKit
 import CoreGraphics
 import Foundation
@@ -156,7 +157,9 @@ public final class ActionExecutor: @unchecked Sendable {
                 await fireClick(button: .right, at: point, count: 1)
             }
         case .type:
-            if let text = action.text, !text.isEmpty { typeText(text) }
+            if let text = action.text, !text.isEmpty {
+                await typeAndKeepCase(text)
+            }
         case .keyPress:
             if let key = action.key, let combo = Self.keyCombo(for: key) { fireKey(keycode: combo.code, flags: combo.flags) }
         case .scroll:
@@ -192,6 +195,134 @@ public final class ActionExecutor: @unchecked Sendable {
         // A Stop or takeover during the wait must not still move a window.
         guard !isCancelled, !Task.isCancelled else { return }
         Self.bringWindowToMainDisplay(of: launched)
+    }
+
+    /// Apps such as Notes autocapitalize the first letter a moment AFTER it is typed. The model
+    /// then retypes the text and makes a mess. Watch the focused text field briefly; if what was
+    /// just typed now differs from the request only in letter case, put the exact text back.
+    /// Safety: only for non-secure fields, only when the field grew by exactly the typed length
+    /// (so nothing else was edited), and only the typed range is ever replaced.
+    private func typeAndKeepCase(_ text: String) async {
+        let watch = config.live && AXIsProcessTrusted() && !IsSecureEventInputEnabled()
+            && (text.unicodeScalars.first.map { CharacterSet.lowercaseLetters.contains($0) } ?? false)
+            && text.utf16.count <= 2000
+        let before = watch ? Self.focusedSnapshot() : nil
+        typeText(text)
+        guard watch else { return }
+        guard let before else { ActionLog.note("CASE_CHECK skipped: \(Self.focusDiagnosis())"); return }
+        var last = "no check ran"
+        // The app changes the case about a second AFTER typing, so keep watching even while
+        // the text still looks right.
+        for _ in 0..<6 {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if isCancelled || Task.isCancelled { return }
+            let result = Self.repairTypedCase(text, before: before)
+            if result == "fixed" { ActionLog.note("CASE_FIX restored the typed text's exact case"); return }
+            last = result
+        }
+        if last != "exact" { ActionLog.note("CASE_CHECK gave up: \(last)") }
+    }
+
+    private static func focusedField() -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let element = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 1)
+        for attribute in [kAXRoleAttribute, kAXSubroleAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success,
+               (ref as? String) == "AXSecureTextField" { return nil }
+        }
+        return element
+    }
+
+    /// Why the focused field could not be read (for the log): AX error codes and the element's role.
+    private static func focusDiagnosis() -> String {
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        let e1 = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused)
+        guard e1 == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return "focused element error \(e1.rawValue)" }
+        let element = focused as! AXUIElement
+        var role: CFTypeRef?; var sub: CFTypeRef?; var value: CFTypeRef?
+        _ = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+        _ = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &sub)
+        let e2 = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
+        return "role=\(role as? String ?? "?") subrole=\(sub as? String ?? "-") valueError=\(e2.rawValue) valueIsString=\(value is String)"
+    }
+
+    /// The field's whole text: AXValue, or (for views such as Notes' body that do not expose it)
+    /// the character count plus the string-for-range query. nil when neither works.
+    private static func fieldText(_ element: AXUIElement) -> String? {
+        var valueRef: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef)
+        if status == .success, let value = valueRef as? String { return value }
+        var countRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success,
+              let count = (countRef as? NSNumber)?.intValue else { return status == .noValue ? "" : nil }
+        if count == 0 { return "" }
+        var range = CFRange(location: 0, length: count)
+        guard let rangeValue = AXValueCreate(.cfRange, &range) else { return nil }
+        var textRef: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, rangeValue, &textRef) == .success,
+              let text = textRef as? String else { return nil }
+        return text
+    }
+
+    /// The focused field's text and collapsed caret position (UTF-16) right before typing.
+    private static func focusedSnapshot() -> (text: String, caret: Int)? {
+        guard let element = focusedField(), let text = fieldText(element) else { return nil }
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef, CFGetTypeID(rangeRef) == AXValueGetTypeID() else { return nil }
+        var caret = CFRange()
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &caret), caret.length == 0,
+              caret.location >= 0, caret.location <= text.utf16.count else { return nil }
+        return (text, caret.location)
+    }
+
+    /// "fixed", "exact" (already right), or the reason nothing was changed. Repairs only when the
+    /// field is exactly the snapshot with the typed text inserted at the snapshot's caret, the
+    /// inserted run differing from the request only in letter case: nothing else can be touched,
+    /// even if the user moved the caret or edited the field meanwhile.
+    private static func repairTypedCase(_ text: String, before: (text: String, caret: Int)) -> String {
+        guard let element = focusedField() else { return "no readable focused field" }
+        guard let value = fieldText(element) else { return "no value" }
+        let old = Array(before.text.utf16)
+        let now = Array(value.utf16)
+        let len = text.utf16.count
+        guard now.count == old.count + len else { return "field changed by \(now.count - old.count), typed \(len)" }
+        let c0 = before.caret
+        guard Array(now[..<c0]) == Array(old[..<c0]), Array(now[(c0 + len)...]) == Array(old[c0...]) else { return "text outside the typed range changed" }
+        let typed = String(decoding: now[c0..<(c0 + len)], as: UTF16.self)
+        if typed == text { return "exact" }
+        guard typed.lowercased() == text.lowercased() else { return "differs by more than case" }
+        // Remember where the caret is now, select exactly the typed run, confirm the selection took,
+        // replace it, and put the caret back.
+        var currentRef: CFTypeRef?
+        var current = CFRange(location: c0 + len, length: 0)
+        if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &currentRef) == .success,
+           let currentRef, CFGetTypeID(currentRef) == AXValueGetTypeID() {
+            _ = AXValueGetValue(currentRef as! AXValue, .cfRange, &current)
+        }
+        var select = CFRange(location: c0, length: len)
+        guard let selectValue = AXValueCreate(.cfRange, &select),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectValue) == .success else { return "field refused the selection" }
+        var checkRef: CFTypeRef?
+        var check = CFRange()
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &checkRef) == .success,
+              let checkRef, CFGetTypeID(checkRef) == AXValueGetTypeID(),
+              AXValueGetValue(checkRef as! AXValue, .cfRange, &check),
+              check.location == c0, check.length == len else { return "selection did not take" }
+        var selectedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedRef) == .success,
+              (selectedRef as? String) == typed else { return "selected text is not the typed run" }
+        guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success else { return "field refused the edit" }
+        if current.location + current.length <= now.count, let back = AXValueCreate(.cfRange, &current) {
+            _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, back)
+        }
+        return "fixed"
     }
 
     /// The agent only sees the main display. If the app's front window is somewhere else (a
