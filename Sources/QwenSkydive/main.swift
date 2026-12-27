@@ -1216,6 +1216,7 @@ final class AgentLoop {
         lastActionSignature = nil
         repeatedActionCount = 0
         ranBatches = 0; doneChecked = false; typedCounts = [:]
+        runStartedAt = Date()
         let mainID = CGMainDisplayID()
         runDisplay = (mainID, CGDisplayBounds(mainID))
         pauseMenuItem?.title = "Pause"
@@ -1289,6 +1290,7 @@ final class AgentLoop {
     private var lastActionSignature: String?
     private var repeatedActionCount = 0
     private var ranBatches = 0
+    private var runStartedAt = Date()
     private var doneChecked = false
     private var typedCounts: [String: Int] = [:]
 
@@ -1400,7 +1402,7 @@ final class AgentLoop {
     private func conclude(status: Int32, hudStatus: String = "done", message: String = "") {
         userPaused = false
         pauseMenuItem?.title = "Pause"
-        ActionLog.note("END status=\(hudStatus) \"\(message)\"")
+        ActionLog.note("END status=\(hudStatus) elapsed=\(String(format: "%.1f", Date().timeIntervalSince(runStartedAt)))s batches=\(ranBatches) \"\(message)\"")
         guard panelMode else {
             // Say why a safety stop ended the run before the process exits.
             if !message.isEmpty && status != 0 {
