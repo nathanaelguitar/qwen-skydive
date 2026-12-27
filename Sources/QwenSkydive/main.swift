@@ -566,7 +566,7 @@ final class AgentLoop {
                 // The model sometimes calls a goal done from its own plan rather than from
                 // what the screen shows (typed into the wrong tab, autocorrected text).
                 // After acting, ask once for a look at the latest frames before accepting.
-                if !doneChecked {
+                if ranBatches > 0 && !doneChecked {
                     doneChecked = true
                     ActionLog.note("VERIFY: done after \(ranBatches) batches, asking for a check")
                     client.injectUserText("(Before finishing: look at the newest frames and check that the goal is really visible on screen, for example the right page or the exact text. If it is, answer done again. If not, keep going or return need_input.)")
@@ -612,11 +612,12 @@ final class AgentLoop {
                 // fix (autocorrect, a dialog). Typing the same text again and again, or a
                 // very long run, ends with a question to the user instead of 100 actions.
                 ranBatches += 1
-                for a in response.actions where a.kind == .type {
-                    let t = (a.text ?? "").lowercased()
-                    if !t.isEmpty { typedCounts[t, default: 0] += 1 }
+                // Each distinct text counts once per batch, and only real words (3+ characters):
+                // "1+1+1+1" or four "0" fields are normal.
+                for t in Set(response.actions.filter { $0.kind == .type }.map { ($0.text ?? "").lowercased() }) where t.count >= 3 {
+                    typedCounts[t, default: 0] += 1
                 }
-                if typedCounts.values.contains(where: { $0 >= 4 }) || ranBatches > 40 {
+                if typedCounts.values.contains(where: { $0 >= 4 }) || ranBatches > 80 {
                     ActionLog.note("NO_PROGRESS: \(ranBatches) batches, typed repeats \(typedCounts.values.max() ?? 0)")
                     finish(status: "need_input",
                            message: "I am going around in circles on this step. Tell me what to do next.")
