@@ -61,6 +61,8 @@ enum SystemPrompt {
     - Work toward the GOAL only; ignore unrelated on-screen content.
     - Prefer few, high-confidence actions; never guess coordinates for \
     controls you cannot see.
+    - Apps may autocorrect or autocapitalize what you type ("Skydive" for \
+    "skydive"); accept that as done, do not retype it to fix the case.
     - "status":"done" when the goal is visibly achieved; "need_input" only \
     when blocked on information only the user has.
     - "message" is shown to the person: one short, friendly sentence spoken \

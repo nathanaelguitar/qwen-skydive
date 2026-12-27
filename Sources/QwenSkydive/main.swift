@@ -563,6 +563,15 @@ final class AgentLoop {
 
             switch response.status {
             case .done:
+                // The model sometimes calls a goal done from its own plan rather than from
+                // what the screen shows (typed into the wrong tab, autocorrected text).
+                // After acting, ask once for a look at the latest frames before accepting.
+                if ranBatches > 0 && !doneChecked {
+                    doneChecked = true
+                    ActionLog.note("VERIFY: done after \(ranBatches) batches, asking for a check")
+                    client.injectUserText("(Before finishing: look at the newest frames and check that the goal is really visible on screen, for example the right page or the exact text. If it is, answer done again. If not, keep going or return need_input.)")
+                    continue
+                }
                 print("skydive: goal reported done.")
                 finish(status: "done", message: response.shown)
                 return
@@ -598,6 +607,21 @@ final class AgentLoop {
                     ActionLog.note("REPEAT x\(repeatedActionCount): same actions again, not run")
                     client.injectUserText("(You have sent the exact same actions \(repeatedActionCount) times in a row, so they were not run again. If the clip shows they worked, take the NEXT step toward the goal. If they did not work, try something different, or return need_input.)")
                     continue
+                }
+                // A run that keeps acting without finishing is fighting something it cannot
+                // fix (autocorrect, a dialog). Typing the same text again and again, or a
+                // very long run, ends with a question to the user instead of 100 actions.
+                ranBatches += 1
+                // Each distinct text counts once per batch, and only real words (3+ characters):
+                // "1+1+1+1" or four "0" fields are normal.
+                for t in Set(response.actions.filter { $0.kind == .type }.map { ($0.text ?? "").lowercased() }) where t.count >= 3 {
+                    typedCounts[t, default: 0] += 1
+                }
+                if typedCounts.values.contains(where: { $0 >= 4 }) || ranBatches > 80 {
+                    ActionLog.note("NO_PROGRESS: \(ranBatches) batches, typed repeats \(typedCounts.values.max() ?? 0)")
+                    finish(status: "need_input",
+                           message: "I am going around in circles on this step. Tell me what to do next.")
+                    return
                 }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
@@ -1191,6 +1215,7 @@ final class AgentLoop {
         userPaused = false
         lastActionSignature = nil
         repeatedActionCount = 0
+        ranBatches = 0; doneChecked = false; typedCounts = [:]
         let mainID = CGMainDisplayID()
         runDisplay = (mainID, CGDisplayBounds(mainID))
         pauseMenuItem?.title = "Pause"
@@ -1263,6 +1288,9 @@ final class AgentLoop {
     private var pauseMenuItem: NSMenuItem?
     private var lastActionSignature: String?
     private var repeatedActionCount = 0
+    private var ranBatches = 0
+    private var doneChecked = false
+    private var typedCounts: [String: Int] = [:]
 
     /// A fingerprint of a batch for the repeat guard; nil for batches that may legitimately
     /// repeat (scrolling, key presses, waiting) so only clicks and typing are counted.
