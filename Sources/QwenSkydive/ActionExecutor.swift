@@ -13,12 +13,23 @@ public final class ActionExecutor: @unchecked Sendable {
     private var pendingCount = 0
     private var cancelled = false
     private var openedApp: String?
+    private var caseFixedText: String?
 
     /// The app the last open_app brought forward (nil if none since the last call). The loop
     /// tells the model, because its window may be on another display that is not captured.
     private func setOpenedApp(_ name: String) {
         lock.lock(); defer { lock.unlock() }
         openedApp = name
+    }
+    /// The text whose case was restored since the last call (nil if none).
+    func takeCaseFixedText() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let text = caseFixedText; caseFixedText = nil
+        return text
+    }
+    private func setCaseFixedText(_ text: String) {
+        lock.lock(); defer { lock.unlock() }
+        caseFixedText = text
     }
     func takeOpenedApp() -> String? {
         lock.lock(); defer { lock.unlock() }
@@ -217,7 +228,7 @@ public final class ActionExecutor: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 200_000_000)
             if isCancelled || Task.isCancelled { return }
             let result = Self.repairTypedCase(text, before: before)
-            if result == "fixed" { ActionLog.note("CASE_FIX restored the typed text's exact case"); return }
+            if result == "fixed" { ActionLog.note("CASE_FIX restored the typed text's exact case"); setCaseFixedText(text); return }
             last = result
         }
         if last != "exact" { ActionLog.note("CASE_CHECK gave up: \(last)") }
@@ -292,7 +303,13 @@ public final class ActionExecutor: @unchecked Sendable {
         let old = Array(before.text.utf16)
         let now = Array(value.utf16)
         let len = text.utf16.count
-        guard now.count == old.count + len else { return "field changed by \(now.count - old.count), typed \(len)" }
+        guard now.count == old.count + len else {
+            var pid: pid_t = 0
+            AXUIElementGetPid(element, &pid)
+            let front = NSWorkspace.shared.frontmostApplication
+            let owner = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)"
+            return "field changed by \(now.count - old.count), typed \(len); focused field belongs to \(owner), front app is \(front?.localizedName ?? "?"), same=\(pid == front?.processIdentifier)"
+        }
         let c0 = before.caret
         guard Array(now[..<c0]) == Array(old[..<c0]), Array(now[(c0 + len)...]) == Array(old[c0...]) else { return "text outside the typed range changed" }
         let typed = String(decoding: now[c0..<(c0 + len)], as: UTF16.self)
@@ -448,16 +465,28 @@ public final class ActionExecutor: @unchecked Sendable {
     private func typeText(_ text: String) {
         guard config.live else { log(AgentAction(kind: .type), "\"\(text.prefix(40))\""); return }
         let source = Self.makeSource()
-        let utf16 = Array(text.utf16)
-        // A single keyboard event carries at most about 20 UTF-16 units, so
-        // longer strings have to go out in chunks or they get truncated.
-        let chunkSize = 20
-        var offset = 0
-        while offset < utf16.count {
+        // Short text goes out one character (grapheme cluster) per event, which apps take far more
+        // reliably than 20 units at once; an emoji or a letter with combining marks stays in one
+        // event. Long text goes in chunks of whole characters up to 20 UTF-16 units (one keyboard
+        // event carries at most about 20) so it does not take many seconds.
+        let maxUnits = text.utf16.count > 400 ? 20 : 1
+        var chunks: [[UInt16]] = []
+        var current: [UInt16] = []
+        for character in text {
+            let units = Array(String(character).utf16)
+            if !current.isEmpty, current.count + units.count > maxUnits {
+                chunks.append(current); current = []
+            }
+            if units.count > 20 {   // one oversized cluster: split it, nothing else to do
+                for start in stride(from: 0, to: units.count, by: 20) { chunks.append(Array(units[start..<min(start + 20, units.count)])) }
+            } else {
+                current += units
+            }
+        }
+        if !current.isEmpty { chunks.append(current) }
+        for chunk in chunks {
             // A takeover or Stop mid-text must stop the typing, not just the next action.
             if isCancelled || Task.isCancelled { return }
-            let end = min(offset + chunkSize, utf16.count)
-            let chunk = Array(utf16[offset..<end])
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return }
             chunk.withUnsafeBufferPointer { buffer in
@@ -466,7 +495,7 @@ public final class ActionExecutor: @unchecked Sendable {
             }
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
-            offset = end
+            usleep(4_000)   // let the receiving app take each piece
         }
     }
 
