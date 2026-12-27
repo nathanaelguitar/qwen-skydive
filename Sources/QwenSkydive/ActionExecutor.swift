@@ -11,6 +11,19 @@ public final class ActionExecutor: @unchecked Sendable {
     private let lock = NSLock()
     private var pendingCount = 0
     private var cancelled = false
+    private var openedApp: String?
+
+    /// The app the last open_app brought forward (nil if none since the last call). The loop
+    /// tells the model, because its window may be on another display that is not captured.
+    private func setOpenedApp(_ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        openedApp = name
+    }
+    func takeOpenedApp() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let name = openedApp; openedApp = nil
+        return name
+    }
 
     public struct ExecutionError: Error, CustomStringConvertible {
         public let description: String
@@ -168,10 +181,42 @@ public final class ActionExecutor: @unchecked Sendable {
         guard let url else { ActionLog.note("OPEN_APP \"\(name)\" not found"); return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in done.resume() }
+        let launched: NSRunningApplication? = await withCheckedContinuation { (done: CheckedContinuation<NSRunningApplication?, Never>) in
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
+                done.resume(returning: error == nil ? app : nil)
+            }
         }
+        guard let launched else { ActionLog.note("OPEN_APP \"\(name)\" failed to open"); return }
+        setOpenedApp(url.deletingPathExtension().lastPathComponent)
         try? await Task.sleep(nanoseconds: 700_000_000)   // let the window come up
+        // A Stop or takeover during the wait must not still move a window.
+        guard !isCancelled, !Task.isCancelled else { return }
+        Self.bringWindowToMainDisplay(of: launched)
+    }
+
+    /// The agent only sees the main display. If the app's front window is somewhere else (a
+    /// second monitor), move that one window onto the main display so the model can see it.
+    static func bringWindowToMainDisplay(of app: NSRunningApplication) {
+        guard AXIsProcessTrusted() else { return }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success
+                || AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &value) == .success,
+              let window = value, CFGetTypeID(window) == AXUIElementGetTypeID() else { return }
+        let win = window as! AXUIElement
+        var posRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
+              let posRef, CFGetTypeID(posRef) == AXValueGetTypeID() else { return }
+        var pos = CGPoint.zero
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pos) else { return }
+        let main = CGDisplayBounds(CGMainDisplayID())
+        if main.contains(CGPoint(x: pos.x + 40, y: pos.y + 40)) { return }
+        var target = CGPoint(x: main.minX + 80, y: main.minY + 80)
+        guard let newPos = AXValueCreate(.cgPoint, &target) else { return }
+        if AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, newPos) == .success {
+            ActionLog.note("OPEN_APP moved \(app.localizedName ?? "the app")'s window to the main display")
+        }
     }
 
     static func appURL(named name: String) -> URL? {
