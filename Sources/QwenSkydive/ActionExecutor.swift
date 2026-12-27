@@ -181,20 +181,25 @@ public final class ActionExecutor: @unchecked Sendable {
         guard let url else { ActionLog.note("OPEN_APP \"\(name)\" not found"); return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in done.resume() }
+        let launched: NSRunningApplication? = await withCheckedContinuation { (done: CheckedContinuation<NSRunningApplication?, Never>) in
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
+                done.resume(returning: error == nil ? app : nil)
+            }
         }
+        guard let launched else { ActionLog.note("OPEN_APP \"\(name)\" failed to open"); return }
         setOpenedApp(url.deletingPathExtension().lastPathComponent)
         try? await Task.sleep(nanoseconds: 700_000_000)   // let the window come up
-        Self.bringWindowToMainDisplay(of: url)
+        // A Stop or takeover during the wait must not still move a window.
+        guard !isCancelled, !Task.isCancelled else { return }
+        Self.bringWindowToMainDisplay(of: launched)
     }
 
     /// The agent only sees the main display. If the app's front window is somewhere else (a
     /// second monitor), move that one window onto the main display so the model can see it.
-    static func bringWindowToMainDisplay(of appURL: URL) {
-        guard AXIsProcessTrusted(),
-              let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL == appURL }) else { return }
+    static func bringWindowToMainDisplay(of app: NSRunningApplication) {
+        guard AXIsProcessTrusted() else { return }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 1)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success
                 || AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &value) == .success,
@@ -210,7 +215,7 @@ public final class ActionExecutor: @unchecked Sendable {
         var target = CGPoint(x: main.minX + 80, y: main.minY + 80)
         guard let newPos = AXValueCreate(.cgPoint, &target) else { return }
         if AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, newPos) == .success {
-            ActionLog.note("OPEN_APP moved \(appURL.deletingPathExtension().lastPathComponent)'s window to the main display")
+            ActionLog.note("OPEN_APP moved \(app.localizedName ?? "the app")'s window to the main display")
         }
     }
 

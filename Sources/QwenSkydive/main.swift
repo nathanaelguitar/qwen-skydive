@@ -628,7 +628,7 @@ final class AgentLoop {
                 let actions = Task { await executor.execute(response.actions) }
                 currentActions = actions
                 await actions.value
-                if let app = executor.takeOpenedApp() {
+                if let app = executor.takeOpenedApp(), !actions.isCancelled, !interrupted {
                     ActionLog.note("OPEN_APP_OK \"\(app)\" is now the front app")
                     client.injectUserText("(open_app worked: \(app) is now the front app. Do not click the Dock and do not open extra windows; look at the next clip.)")
                 }
