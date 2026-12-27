@@ -206,7 +206,7 @@ public final class ActionExecutor: @unchecked Sendable {
         let watch = config.live && AXIsProcessTrusted() && !IsSecureEventInputEnabled()
             && (text.unicodeScalars.first.map { CharacterSet.lowercaseLetters.contains($0) } ?? false)
             && text.utf16.count <= 2000
-        let before = watch ? Self.focusedFieldLength() : nil
+        let before = watch ? Self.focusedSnapshot() : nil
         typeText(text)
         guard watch else { return }
         guard let before else { ActionLog.note("CASE_CHECK skipped: \(Self.focusDiagnosis())"); return }
@@ -216,7 +216,7 @@ public final class ActionExecutor: @unchecked Sendable {
         for _ in 0..<6 {
             try? await Task.sleep(nanoseconds: 200_000_000)
             if isCancelled || Task.isCancelled { return }
-            let result = Self.repairTypedCase(text, lengthBefore: before)
+            let result = Self.repairTypedCase(text, before: before)
             if result == "fixed" { ActionLog.note("CASE_FIX restored the typed text's exact case"); return }
             last = result
         }
@@ -225,11 +225,11 @@ public final class ActionExecutor: @unchecked Sendable {
 
     private static func focusedField() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 1)
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
               let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let element = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 1)
         for attribute in [kAXRoleAttribute, kAXSubroleAttribute] {
             var ref: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success,
@@ -271,35 +271,54 @@ public final class ActionExecutor: @unchecked Sendable {
         return text
     }
 
-    private static func focusedFieldLength() -> Int? {
+    /// The focused field's text and collapsed caret position (UTF-16) right before typing.
+    private static func focusedSnapshot() -> (text: String, caret: Int)? {
         guard let element = focusedField(), let text = fieldText(element) else { return nil }
-        return text.utf16.count
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeRef, CFGetTypeID(rangeRef) == AXValueGetTypeID() else { return nil }
+        var caret = CFRange()
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &caret), caret.length == 0,
+              caret.location >= 0, caret.location <= text.utf16.count else { return nil }
+        return (text, caret.location)
     }
 
-    /// "fixed", "exact" (already right), or the reason nothing was changed.
-    private static func repairTypedCase(_ text: String, lengthBefore: Int) -> String {
+    /// "fixed", "exact" (already right), or the reason nothing was changed. Repairs only when the
+    /// field is exactly the snapshot with the typed text inserted at the snapshot's caret, the
+    /// inserted run differing from the request only in letter case: nothing else can be touched,
+    /// even if the user moved the caret or edited the field meanwhile.
+    private static func repairTypedCase(_ text: String, before: (text: String, caret: Int)) -> String {
         guard let element = focusedField() else { return "no readable focused field" }
-        var rangeRef: CFTypeRef?
         guard let value = fieldText(element) else { return "no value" }
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-              let rangeRef, CFGetTypeID(rangeRef) == AXValueGetTypeID() else { return "no selection range" }
-        var caret = CFRange()
-        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &caret), caret.length == 0 else { return "text selected" }
-        let units = Array(value.utf16)
+        let old = Array(before.text.utf16)
+        let now = Array(value.utf16)
         let len = text.utf16.count
-        guard units.count == lengthBefore + len else { return "field changed by \(units.count - lengthBefore), typed \(len)" }
-        guard caret.location >= len, caret.location <= units.count else { return "caret out of range" }
-        let start = caret.location - len
-        let typed = String(decoding: units[start..<caret.location], as: UTF16.self)
+        guard now.count == old.count + len else { return "field changed by \(now.count - old.count), typed \(len)" }
+        let c0 = before.caret
+        guard Array(now[..<c0]) == Array(old[..<c0]), Array(now[(c0 + len)...]) == Array(old[c0...]) else { return "text outside the typed range changed" }
+        let typed = String(decoding: now[c0..<(c0 + len)], as: UTF16.self)
         if typed == text { return "exact" }
         guard typed.lowercased() == text.lowercased() else { return "differs by more than case" }
-        var select = CFRange(location: start, length: len)
+        // Remember where the caret is now, select exactly the typed run, confirm the selection took,
+        // replace it, and put the caret back.
+        var currentRef: CFTypeRef?
+        var current = CFRange(location: c0 + len, length: 0)
+        if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &currentRef) == .success,
+           let currentRef, CFGetTypeID(currentRef) == AXValueGetTypeID() {
+            _ = AXValueGetValue(currentRef as! AXValue, .cfRange, &current)
+        }
+        var select = CFRange(location: c0, length: len)
         guard let selectValue = AXValueCreate(.cfRange, &select),
-              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectValue) == .success,
-              AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success else { return "field refused the edit" }
-        var end = CFRange(location: caret.location, length: 0)
-        if let endValue = AXValueCreate(.cfRange, &end) {
-            _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, endValue)
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selectValue) == .success else { return "field refused the selection" }
+        var checkRef: CFTypeRef?
+        var check = CFRange()
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &checkRef) == .success,
+              let checkRef, CFGetTypeID(checkRef) == AXValueGetTypeID(),
+              AXValueGetValue(checkRef as! AXValue, .cfRange, &check),
+              check.location == c0, check.length == len else { return "selection did not take" }
+        guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success else { return "field refused the edit" }
+        if current.location + current.length <= now.count, let back = AXValueCreate(.cfRange, &current) {
+            _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, back)
         }
         return "fixed"
     }
