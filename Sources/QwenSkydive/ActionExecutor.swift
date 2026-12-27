@@ -241,7 +241,6 @@ public final class ActionExecutor: @unchecked Sendable {
     /// Why the focused field could not be read (for the log): AX error codes and the element's role.
     private static func focusDiagnosis() -> String {
         let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 1)
         var focused: CFTypeRef?
         let e1 = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused)
         guard e1 == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return "focused element error \(e1.rawValue)" }
@@ -316,6 +315,9 @@ public final class ActionExecutor: @unchecked Sendable {
               let checkRef, CFGetTypeID(checkRef) == AXValueGetTypeID(),
               AXValueGetValue(checkRef as! AXValue, .cfRange, &check),
               check.location == c0, check.length == len else { return "selection did not take" }
+        var selectedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedRef) == .success,
+              (selectedRef as? String) == typed else { return "selected text is not the typed run" }
         guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success else { return "field refused the edit" }
         if current.location + current.length <= now.count, let back = AXValueCreate(.cfRange, &current) {
             _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, back)
