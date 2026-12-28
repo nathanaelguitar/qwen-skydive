@@ -166,6 +166,19 @@ final class MenuActions: NSObject {
     }
 }
 
+/// Clicking the app (Finder, Launchpad, `open`) while it runs sends a "reopen"
+/// event. The panel is a menu-bar-style window with no Dock icon, so without
+/// this, closing the pill left the app running and impossible to bring back.
+@MainActor
+final class ReopenDelegate: NSObject, NSApplicationDelegate {
+    var onReopen: () -> Void = {}
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        onReopen()
+        return false
+    }
+}
+let reopenDelegate = ReopenDelegate()
+
 // MARK: - Agent loop
 
 /// Owns one run: capture -> clip -> request -> actions, until the model
@@ -979,6 +992,7 @@ final class AgentLoop {
         // Menu bar item: show the panel, stop the agent, quit.
         let actions = MenuActions()
         actions.show = { [weak self] in self?.panel?.show() }
+        reopenDelegate.onReopen = { [weak self] in self?.panel?.show() }
         actions.stop = { [weak self] in self?.interrupt() }
         actions.pause = { [weak self] in self?.togglePause() }
         actions.settings = { [weak self] in self?.showSetup(firstRun: false) }
@@ -1539,6 +1553,7 @@ let options = parseCLI()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.delegate = reopenDelegate
 
 do {
     let loop = try AgentLoop(options: options)
