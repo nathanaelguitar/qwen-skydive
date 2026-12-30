@@ -678,17 +678,23 @@ final class AgentLoop {
                 }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
+                let windowBefore: ActionExecutor.FrontWindowID? = config.live
+                    ? await Task.detached { ActionExecutor.frontWindowID() }.value : nil
                 let actions = Task { await executor.execute(response.actions) }
                 currentActions = actions
                 await actions.value
                 if let text = executor.takeCaseFixedText(), !actions.isCancelled, !interrupted {
                     client.injectUserText("(The app changed the capitalization of what was typed and I restored exactly \"\(text.prefix(60))\". The text is already in place: do not retype it or create another note or document.)")
                 }
+                // A window switched to on another display is pulled onto the main one first, so the
+                // settle pause below also covers it.
+                if config.live, !actions.isCancelled, !interrupted {
+                    await Task.detached { ActionExecutor.bringFrontWindowToMainDisplay(ifChangedFrom: windowBefore) }.value
+                }
                 // Let the screen show the result before the next clip is cut. Planning from
                 // a frame taken just before the app redrew made the model repeat clicks it
                 // thought had not worked (a second new note, a second window).
                 if !actions.isCancelled, !interrupted { try? await Task.sleep(nanoseconds: 500_000_000) }
-                if config.live, !actions.isCancelled, !interrupted { ActionExecutor.bringFrontWindowToMainDisplay() }
                 if let app = executor.takeOpenedApp(), !actions.isCancelled, !interrupted {
                     ActionLog.note("OPEN_APP_OK \"\(app)\" is now the front app")
                     client.injectUserText("(open_app worked: \(app) is now the front app. Do not click the Dock and do not open extra windows; look at the next clip.)")

@@ -362,13 +362,22 @@ public final class ActionExecutor: @unchecked Sendable {
                 || AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &value) == .success,
               let window = value, CFGetTypeID(window) == AXUIElementGetTypeID() else { return }
         let win = window as! AXUIElement
+        AXUIElementSetMessagingTimeout(win, 1)   // a timeout set on one element covers only that element
         var posRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
               let posRef, CFGetTypeID(posRef) == AXValueGetTypeID() else { return }
         var pos = CGPoint.zero
         guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pos) else { return }
+        var size = CGSize(width: 80, height: 80)
+        var sizeRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeRef) == .success,
+           let sizeRef, CFGetTypeID(sizeRef) == AXValueGetTypeID() {
+            var read = CGSize.zero
+            if AXValueGetValue(sizeRef as! AXValue, .cgSize, &read) { size = read }
+        }
         let main = CGDisplayBounds(CGMainDisplayID())
-        if main.contains(CGPoint(x: pos.x + 40, y: pos.y + 40)) { return }
+        // Judged by the window's centre, so a window mostly on the main display stays put.
+        if main.contains(CGPoint(x: pos.x + size.width / 2, y: pos.y + size.height / 2)) { return }
         var target = CGPoint(x: main.minX + 80, y: main.minY + 80)
         guard let newPos = AXValueCreate(.cgPoint, &target) else { return }
         if AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, newPos) == .success {
@@ -376,12 +385,33 @@ public final class ActionExecutor: @unchecked Sendable {
         }
     }
 
-    /// After a batch: the agent only sees the main display, so when it switched windows (the app's
-    /// Window menu, cmd+`, the Dock) and the one now in front sits on another display, pull that
-    /// window onto the main display. Never touches this app's own panel or windows already there.
-    static func bringFrontWindowToMainDisplay() {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+    /// Identity of the front app's focused window (process and window hash), to tell whether a batch
+    /// switched windows. Blocking AX calls: run it off the main actor.
+    struct FrontWindowID: Sendable, Equatable {
+        var pid: pid_t
+        var hash: UInt
+    }
+
+    static func frontWindowID() -> FrontWindowID? {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let window = value, CFGetTypeID(window) == AXUIElementGetTypeID() else {
+            return FrontWindowID(pid: app.processIdentifier, hash: 0)
+        }
+        return FrontWindowID(pid: app.processIdentifier, hash: CFHash(window))
+    }
+
+    /// After a batch: the agent only sees the main display, so when the batch switched windows (the
+    /// app's Window menu, the Dock, cmd+tab) and the one now in front sits on another display, pull
+    /// it onto the main display. Does nothing when the front window is the same as before the batch,
+    /// so a window the person keeps on another display is left alone. Blocking: run off the main actor.
+    static func bringFrontWindowToMainDisplay(ifChangedFrom before: FrontWindowID?) {
+        guard let now = frontWindowID(), now != before,
+              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == now.pid else { return }
         bringWindowToMainDisplay(of: app, why: "WINDOW_SWITCH")
     }
 

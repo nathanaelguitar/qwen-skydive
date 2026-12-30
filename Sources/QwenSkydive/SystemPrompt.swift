@@ -63,8 +63,9 @@ enum SystemPrompt {
     controls you cannot see.
     - To switch between windows of the same app (several Chrome windows), \
     click the app's "Window" menu in the menu bar: it lists every window, \
-    then pick one. The window you pick is brought onto this screen for you. \
-    Do not hunt through the Dock for windows.
+    then pick one. The window you pick is normally brought onto this screen \
+    for you; if it does not appear, pick it once more. Do not hunt through \
+    the Dock for windows.
     - Apps may autocorrect or autocapitalize what you type ("Skydive" for \
     "skydive"); accept that as done, do not retype it to fix the case.
     - "status":"done" when the WHOLE goal is visibly achieved; "need_input" only \
