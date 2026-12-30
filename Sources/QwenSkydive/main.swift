@@ -1006,7 +1006,7 @@ final class AgentLoop {
         hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
         panel.onMoved = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
+            if !self.running { self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX) }   // the HUD stays on the screen the run watches
             self.replyBubble.place(pill: panel.pillFrame, area: panel.pillArea)
         }
         panel.onVisibilityChange = { [weak self, weak panel] visible in
@@ -1255,6 +1255,7 @@ final class AgentLoop {
                     observedEndpoint = Settings.shared.endpointURL
                     let now = panel?.draft ?? text
                     if now.isEmpty {
+                        replyBubble.dismiss()   // the "checking" note has nothing to replace it
                         return   // the user cleared the field while it was checking: the goal is withdrawn
                     } else if now != text {
                         // The user kept typing during the check: their newer text is not what was checked.

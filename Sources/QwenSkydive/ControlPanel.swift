@@ -441,6 +441,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     func setRunning(_ running: Bool) {
         isRunning = running
+        if !running { syncTargetDisplay() }
         // While the agent can click, the panel must not catch its clicks (it
         // is invisible to the model): let every mouse event through and stop
         // with Esc twice, the shortcut, or the menu bar.

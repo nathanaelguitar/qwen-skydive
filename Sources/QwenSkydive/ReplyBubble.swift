@@ -12,7 +12,7 @@ final class ReplyBubble: NSObject {
     private let closeButton = NSButton()
     private(set) var text = ""
     private var interactive = true
-    private var shownForPanel = true
+    private var panelVisible = true
     private static let width: CGFloat = 380
     private static let padding: CGFloat = 18
 
@@ -47,6 +47,7 @@ final class ReplyBubble: NSObject {
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         box.addSubview(scroll)
 
         closeButton.isBordered = false
@@ -67,10 +68,9 @@ final class ReplyBubble: NSObject {
         guard !clean.isEmpty else { return }
         self.text = clean
         textView.string = clean
-        shownForPanel = true
         setInteractive(interactive)
         place(pill: pill, area: area)
-        window.orderFrontRegardless()
+        if panelVisible { window.orderFrontRegardless() }
     }
 
     func setInteractive(_ on: Bool) {
@@ -105,7 +105,7 @@ final class ReplyBubble: NSObject {
 
     /// The pill was hidden or shown (fn): the reply goes and comes back with it.
     func setPanelVisible(_ visible: Bool, pill: NSRect, area: NSRect) {
-        shownForPanel = visible
+        panelVisible = visible
         if visible, !text.isEmpty { place(pill: pill, area: area); window.orderFrontRegardless() }
         else { window.orderOut(nil) }
     }

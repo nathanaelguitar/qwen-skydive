@@ -171,7 +171,7 @@ public final class BasaltClient: @unchecked Sendable {
         else if text.contains("<think>") { return nil }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count >= 2, text.count <= 4000 else { return nil }
-        if text.contains("\"status\"") || text.contains("\"actions\"") || text.hasPrefix("{") || text.hasPrefix("```") { return nil }
+        if text.contains("\"status\"") || text.contains("\"actions\"") || text.hasPrefix("{") || text.contains("{\"") || text.contains("\"thought\"") || text.hasPrefix("```") { return nil }
         return text
     }
 
