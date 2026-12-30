@@ -530,7 +530,10 @@ final class AgentLoop {
 
             let response: AgentResponse
             do {
-                response = try await request.value
+                let raw = try await request.value
+                let adjusted = raw.withScrollSignFromWords()
+                if adjusted.fixed > 0 { ActionLog.note("SCROLL_SIGN: flipped \(adjusted.fixed) scroll(s) to match what the model said") }
+                response = adjusted.response
             } catch is CancellationError {
                 currentRequest = nil
                 continue

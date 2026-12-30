@@ -48,6 +48,26 @@ public struct AgentAction: Sendable, Codable {
 }
 
 /// The strict JSON schema Qwen4 must answer with.
+extension AgentResponse {
+    /// The model often says "scroll down" and sends a negative amount (which the prompt defines
+    /// as UP), then repeats it for dozens of turns on a page that never moves. When its own words
+    /// name exactly one direction, trust the words and fix the sign. Returns the number fixed.
+    func withScrollSignFromWords() -> (response: AgentResponse, fixed: Int) {
+        let words = (thought + " " + (message ?? "")).lowercased()
+        let down = ["scroll down", "scrolling down", "scrolls down", "scroll to the bottom", "scroll further down"].contains { words.contains($0) }
+        let up = ["scroll up", "scrolling up", "scrolls up", "scroll back up", "scroll to the top"].contains { words.contains($0) }
+        guard down != up else { return (self, 0) }
+        var copy = self
+        var fixed = 0
+        for i in copy.actions.indices where copy.actions[i].kind == .scroll {
+            guard let amount = copy.actions[i].amount, amount.isFinite, amount != 0 else { continue }
+            let wanted = down ? abs(amount) : -abs(amount)
+            if wanted != amount { copy.actions[i].amount = wanted; fixed += 1 }
+        }
+        return (copy, fixed)
+    }
+}
+
 public struct AgentResponse: Sendable, Codable {
     public var thought: String
     /// What the model says to the person: plain words, addressed to them.
