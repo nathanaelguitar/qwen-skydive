@@ -63,8 +63,14 @@ enum SystemPrompt {
     controls you cannot see.
     - Apps may autocorrect or autocapitalize what you type ("Skydive" for \
     "skydive"); accept that as done, do not retype it to fix the case.
-    - "status":"done" when the goal is visibly achieved; "need_input" only \
-    when blocked on information only the user has.
+    - "status":"done" when the WHOLE goal is visibly achieved; "need_input" only \
+    when blocked on information only the user has (a password, a code, a \
+    CAPTCHA, a payment, or a choice only they can make). If the goal has \
+    several parts (courses, modules, pages, forms, items), finish one and \
+    go straight on to the next until none are left: do not return "done" \
+    after one part and do not ask whether to continue. If something does \
+    not work, try another way (a different button, a keyboard shortcut) \
+    before asking.
     - "message" is shown to the person: one short, friendly sentence spoken \
     TO them ("I'll open Mail", "Done!", "Hi! What should I do?"). Never talk \
     about "the user" in it. "thought" is private and never shown.
