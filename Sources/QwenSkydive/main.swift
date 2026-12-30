@@ -651,18 +651,29 @@ final class AgentLoop {
                 // fix (autocorrect, a dialog). Typing the same text again and again, or a
                 // very long run, ends with a question to the user instead of 100 actions.
                 ranBatches += 1
-                if ranBatches % 20 == 0 { typedCounts = [:] }
                 // Each distinct text counts once per batch, and only real words (3+ characters):
                 // "1+1+1+1" or four "0" fields are normal.
                 for t in Set(response.actions.filter { $0.kind == .type }.map { ($0.text ?? "").lowercased() }) where t.count >= 3 {
-                    typedCounts[t, default: 0] += 1
+                    typedAt[t, default: []].append(ranBatches)
                 }
                 // The same text typed four times is a loop, but over a long task (many forms, many
-                // courses) a word is legitimately typed again: only count within a window of 20 batches.
-                if typedCounts.values.contains(where: { $0 >= 4 }) || ranBatches > Self.maxBatchesPerRun {
-                    ActionLog.note("NO_PROGRESS: \(ranBatches) batches, typed repeats \(typedCounts.values.max() ?? 0)")
+                // courses) a word is legitimately typed again: only count the last 40 batches (a
+                // sliding window, so a slow loop that retypes it every dozen batches is still caught).
+                for key in Array(typedAt.keys) {
+                    typedAt[key] = typedAt[key]?.filter { $0 > ranBatches - Self.typedWindow }
+                    if typedAt[key]?.isEmpty == true { typedAt[key] = nil }
+                }
+                let typedRepeats = typedAt.values.map(\.count).max() ?? 0
+                if typedRepeats >= 4 {
+                    ActionLog.note("NO_PROGRESS: \(ranBatches) batches, typed repeats \(typedRepeats)")
                     finish(status: "need_input",
                            message: "I am going around in circles on this step. Tell me what to do next.")
+                    return
+                }
+                if ranBatches > Self.maxBatchesPerRun {
+                    ActionLog.note("BATCH_CAP: \(ranBatches) batches")
+                    finish(status: "need_input",
+                           message: "I have been at this for a long time and stopped. Tell me whether to keep going.")
                     return
                 }
                 // The batch runs as its own task so the kill switch can cancel
@@ -1274,7 +1285,7 @@ final class AgentLoop {
         lastActionSignature = nil
         repeatedActionCount = 0
         lastScrollSignature = nil; repeatedScrollCount = 0; lastRawScrollSignature = nil
-        ranBatches = 0; doneChecked = false; typedCounts = [:]
+        ranBatches = 0; doneChecked = false; typedAt = [:]
         runStartedAt = Date()
         let mainID = CGMainDisplayID()
         runDisplay = (mainID, CGDisplayBounds(mainID))
@@ -1356,7 +1367,9 @@ final class AgentLoop {
     private var ranBatches = 0
     private var runStartedAt = Date()
     private var doneChecked = false
-    private var typedCounts: [String: Int] = [:]
+    /// Batch numbers at which each (3+ character) text was typed, kept for the last `typedWindow` batches.
+    private var typedAt: [String: [Int]] = [:]
+    private static let typedWindow = 40
 
     /// A fingerprint of a batch for the repeat guard; nil for batches that may legitimately
     /// repeat (scrolling, key presses, waiting) so only clicks and typing are counted.
