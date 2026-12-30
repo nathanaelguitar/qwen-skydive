@@ -651,12 +651,15 @@ final class AgentLoop {
                 // fix (autocorrect, a dialog). Typing the same text again and again, or a
                 // very long run, ends with a question to the user instead of 100 actions.
                 ranBatches += 1
+                if ranBatches % 20 == 0 { typedCounts = [:] }
                 // Each distinct text counts once per batch, and only real words (3+ characters):
                 // "1+1+1+1" or four "0" fields are normal.
                 for t in Set(response.actions.filter { $0.kind == .type }.map { ($0.text ?? "").lowercased() }) where t.count >= 3 {
                     typedCounts[t, default: 0] += 1
                 }
-                if typedCounts.values.contains(where: { $0 >= 4 }) || ranBatches > 80 {
+                // The same text typed four times is a loop, but over a long task (many forms, many
+                // courses) a word is legitimately typed again: only count within a window of 20 batches.
+                if typedCounts.values.contains(where: { $0 >= 4 }) || ranBatches > Self.maxBatchesPerRun {
                     ActionLog.note("NO_PROGRESS: \(ranBatches) batches, typed repeats \(typedCounts.values.max() ?? 0)")
                     finish(status: "need_input",
                            message: "I am going around in circles on this step. Tell me what to do next.")
@@ -1345,6 +1348,8 @@ final class AgentLoop {
     private var pauseMenuItem: NSMenuItem?
     private var lastActionSignature: String?
     private var repeatedActionCount = 0
+    /// About 30 minutes at the usual three seconds a step: long multi-part tasks (courses, forms) finish.
+    private static let maxBatchesPerRun = 600
     private var lastScrollSignature: String?
     private var lastRawScrollSignature: String?
     private var repeatedScrollCount = 0
