@@ -657,9 +657,6 @@ final class AgentLoop {
                 }
                 // The batch runs as its own task so the kill switch can cancel
                 // it mid-action instead of only between actions.
-                // The agent's own cursor moves only now, for a batch that really runs.
-                hud.moveCursor(toNormalized: response.actions.compactMap { $0.point2D },
-                               ripples: !response.actions.contains { $0.confirm != nil })
                 let actions = Task { await executor.execute(response.actions) }
                 currentActions = actions
                 await actions.value
@@ -878,6 +875,10 @@ final class AgentLoop {
                 self.staleReplans = 0
                 return true
             }
+        }
+        // The agent's own cursor follows the clicks as they happen, never the plan.
+        executor.pointerHandler = { [weak self] point in
+            Task { @MainActor in self?.hud.moveCursor(toNormalized: [point], ripples: true) }
         }
         executor.confirmHandler = { [weak self] reason in
             guard let self else { return true }

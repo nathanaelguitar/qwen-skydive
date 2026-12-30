@@ -77,8 +77,8 @@ public final class OverlayHUD {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    /// Moves the agent's own cursor to the points of a batch that is about to run (not merely
-    /// planned). Ripples are skipped when a step asks the person to confirm first.
+    /// Moves the agent's own cursor to a point the executor is acting on right now (called from
+    /// the executor as each click is performed, never from the plan).
     public func moveCursor(toNormalized points: [[Double]], ripples: Bool) {
         canvas.glideCursor(toNormalized: points, ripples: ripples)
     }
@@ -175,7 +175,7 @@ final class HUDCanvas: NSView {
         prepareCursor()
         let start = cursorTip ?? targets[0]
         let appearing = cursorTip == nil || cursorLayer.opacity < 0.5
-        let leg = 0.4
+        let leg = 0.25
         let total = max(0.35, leg * Double(targets.count))
         let glide = CAKeyframeAnimation(keyPath: "position")
         glide.values = ([start] + targets).map { NSValue(point: $0) }

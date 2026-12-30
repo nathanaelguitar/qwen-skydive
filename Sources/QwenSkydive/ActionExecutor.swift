@@ -107,6 +107,11 @@ public final class ActionExecutor: @unchecked Sendable {
     /// Returns false when the user cancelled during the countdown.
     public var confirmHandler: (@Sendable (String) async -> Bool)?
 
+    /// Called with the model's 0..1000 point right as a pointer action (click, double or right
+    /// click) is performed, after every guard and confirm countdown has passed. The HUD's agent
+    /// cursor follows this, so it never shows a click that did not happen.
+    public var pointerHandler: (@Sendable ([Double]) -> Void)?
+
     /// Asked before every live action; false means stop the batch now (the
     /// Esc-twice stop was lost). Set by the agent loop.
     /// Called with (whether the previous action was one of our own inputs, so the
@@ -157,14 +162,17 @@ public final class ActionExecutor: @unchecked Sendable {
         switch action.kind {
         case .click:
             if let point = mappedPoint(action.point2D) {
+                if let p = action.point2D { pointerHandler?(p) }
                 await fireClick(button: .left, at: point, count: 1)
             }
         case .doubleClick:
             if let point = mappedPoint(action.point2D) {
+                if let p = action.point2D { pointerHandler?(p) }
                 await fireClick(button: .left, at: point, count: 2)
             }
         case .rightClick:
             if let point = mappedPoint(action.point2D) {
+                if let p = action.point2D { pointerHandler?(p) }
                 await fireClick(button: .right, at: point, count: 1)
             }
         case .type:
