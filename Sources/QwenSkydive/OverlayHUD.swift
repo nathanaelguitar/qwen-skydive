@@ -58,7 +58,6 @@ public final class OverlayHUD {
         let mine = generation
         canvas.update(status: status, points: points, telemetry: telemetry, message: message)
         canvas.needsDisplay = true
-        if status == "acting" { canvas.glideCursor(toNormalized: points) }
         hideWorkItem?.cancel()
         canvas.alphaValue = 1
         let work = DispatchWorkItem { [weak self] in
@@ -70,12 +69,18 @@ public final class OverlayHUD {
                 MainActor.assumeIsolated {
                     // A newer present() during the fade owns the canvas now.
                     guard let self, self.generation == mine else { return }
-                    self.canvas.clear(); self.canvas.hideCursor(); self.canvas.needsDisplay = true
+                    self.canvas.clear(); self.canvas.hideCursor(immediately: true); self.canvas.needsDisplay = true
                 }
             })
         }
         hideWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Moves the agent's own cursor to the points of a batch that is about to run (not merely
+    /// planned). Ripples are skipped when a step asks the person to confirm first.
+    public func moveCursor(toNormalized points: [[Double]], ripples: Bool) {
+        canvas.glideCursor(toNormalized: points, ripples: ripples)
     }
 
     /// Clears immediately (kill switch, task end).
@@ -122,6 +127,7 @@ final class HUDCanvas: NSView {
     private let cursorLayer = CAShapeLayer()
     private var cursorTip: CGPoint?
     private var cursorReady = false
+    private var rippleLayers: [CAShapeLayer] = []
 
     private func prepareCursor() {
         guard !cursorReady else { return }
@@ -148,6 +154,7 @@ final class HUDCanvas: NSView {
         cursorLayer.shadowOpacity = 0.4
         cursorLayer.shadowRadius = 4
         cursorLayer.shadowOffset = CGSize(width: 0, height: -2)
+        cursorLayer.contentsScale = window?.backingScaleFactor ?? 2
         cursorLayer.opacity = 0
         cursorLayer.zPosition = 10
         layer?.addSublayer(cursorLayer)
@@ -160,23 +167,21 @@ final class HUDCanvas: NSView {
         return CGPoint(x: x, y: y)
     }
 
-    /// Glides the agent cursor through the model's points (0..1000 grid) and ripples at each.
-    func glideCursor(toNormalized normalized: [[Double]]) {
+    /// Glides the agent cursor through the model's points (0..1000 grid), spending equal time on
+    /// each leg, and ripples as it arrives at each one.
+    func glideCursor(toNormalized normalized: [[Double]], ripples: Bool) {
         let targets = normalized.compactMap(screenPoint)
         guard let last = targets.last else { return }
         prepareCursor()
         let start = cursorTip ?? targets[0]
         let appearing = cursorTip == nil || cursorLayer.opacity < 0.5
-        let step = 0.4
-        let total = max(0.35, step * Double(targets.count))
-        let path = CGMutablePath()
-        path.move(to: start)
-        for t in targets { path.addLine(to: t) }
+        let leg = 0.4
+        let total = max(0.35, leg * Double(targets.count))
         let glide = CAKeyframeAnimation(keyPath: "position")
-        glide.path = path
+        glide.values = ([start] + targets).map { NSValue(point: $0) }
         glide.duration = total
-        glide.calculationMode = .paced
-        glide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glide.calculationMode = .linear
+        glide.timingFunctions = targets.map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         cursorLayer.removeAllAnimations()
@@ -190,6 +195,7 @@ final class HUDCanvas: NSView {
             cursorLayer.add(fade, forKey: "fadeIn")
         }
         cursorTip = last
+        guard ripples else { return }
         let each = total / Double(targets.count)
         for (i, t) in targets.enumerated() { ripple(at: t, after: each * Double(i + 1)) }
     }
@@ -203,7 +209,9 @@ final class HUDCanvas: NSView {
         ring.lineWidth = 2
         ring.opacity = 0
         ring.zPosition = 9
+        ring.contentsScale = window?.backingScaleFactor ?? 2
         layer?.addSublayer(ring)
+        rippleLayers.append(ring)
         let grow = CABasicAnimation(keyPath: "transform.scale")
         grow.fromValue = 0.6; grow.toValue = 3.2
         let fade = CABasicAnimation(keyPath: "opacity")
@@ -214,12 +222,17 @@ final class HUDCanvas: NSView {
         group.beginTime = CACurrentMediaTime() + delay
         group.fillMode = .backwards
         ring.add(group, forKey: "ripple")
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.6) { ring.removeFromSuperlayer() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.6) { [weak self] in
+            ring.removeFromSuperlayer()
+            self?.rippleLayers.removeAll { $0 === ring }
+        }
     }
 
     func hideCursor(immediately: Bool = false) {
         guard cursorReady else { return }
         cursorTip = nil
+        for ring in rippleLayers { ring.removeFromSuperlayer() }
+        rippleLayers.removeAll()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         cursorLayer.removeAllAnimations()
