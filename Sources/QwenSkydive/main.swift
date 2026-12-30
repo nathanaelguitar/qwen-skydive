@@ -598,6 +598,25 @@ final class AgentLoop {
                 } else {
                     lastActionSignature = nil; repeatedActionCount = 0
                 }
+                // Scrolling is exempt from the guard above (long pages need many scrolls), but the
+                // same scroll again and again with nothing changing is a stuck run: the model once
+                // sent "-5" (up) 80 times while saying "scroll down" on a page that never moved.
+                if let scroll = Self.scrollSignature(response.actions) {
+                    if scroll == lastScrollSignature { repeatedScrollCount += 1 }
+                    else { lastScrollSignature = scroll; repeatedScrollCount = 1 }
+                } else {
+                    lastScrollSignature = nil; repeatedScrollCount = 0
+                }
+                if repeatedScrollCount >= 8 {
+                    finish(status: "need_input",
+                           message: "Scrolling is not moving the page. Tell me what to do next.")
+                    return
+                }
+                if repeatedScrollCount >= 5 {
+                    ActionLog.note("REPEAT_SCROLL x\(repeatedScrollCount): same scroll again, not run")
+                    client.injectUserText("(You have sent the same scroll \(repeatedScrollCount) times in a row and the screen did not change, so it was not run again. Positive amounts scroll DOWN and negative amounts scroll UP. Try something else: click the Next or Continue button, click inside the content first, press space or end, or return need_input.)")
+                    continue
+                }
                 if repeatedActionCount >= 6 {
                     finish(status: "need_input",
                            message: "I keep repeating the same step and nothing changes. Tell me what to do next.")
@@ -1300,6 +1319,8 @@ final class AgentLoop {
     private var pauseMenuItem: NSMenuItem?
     private var lastActionSignature: String?
     private var repeatedActionCount = 0
+    private var lastScrollSignature: String?
+    private var repeatedScrollCount = 0
     private var ranBatches = 0
     private var runStartedAt = Date()
     private var doneChecked = false
@@ -1307,6 +1328,12 @@ final class AgentLoop {
 
     /// A fingerprint of a batch for the repeat guard; nil for batches that may legitimately
     /// repeat (scrolling, key presses, waiting) so only clicks and typing are counted.
+    /// Non-nil for a batch made only of scrolls: kind and amounts, so the same scroll compares equal.
+    private static func scrollSignature(_ actions: [AgentAction]) -> String? {
+        guard !actions.isEmpty, actions.allSatisfy({ $0.kind == .scroll }) else { return nil }
+        return actions.map { String($0.amount ?? 0) }.joined(separator: ";")
+    }
+
     private static func repeatSignature(_ actions: [AgentAction]) -> String? {
         guard actions.contains(where: { [.click, .doubleClick, .rightClick, .type, .openApp].contains($0.kind) }),
               !actions.contains(where: { $0.kind == .scroll }) else { return nil }
