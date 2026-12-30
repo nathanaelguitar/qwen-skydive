@@ -614,7 +614,7 @@ final class AgentLoop {
                 }
                 if repeatedScrollCount >= 5 {
                     ActionLog.note("REPEAT_SCROLL x\(repeatedScrollCount): same scroll again, not run")
-                    client.injectUserText("(You have sent the same scroll \(repeatedScrollCount) times in a row and the screen did not change, so it was not run again. Positive amounts scroll DOWN and negative amounts scroll UP. Try something else: click the Next or Continue button, click inside the content first, press space or end, or return need_input.)")
+                    client.injectUserText("(You have sent the same scroll \(repeatedScrollCount) times in a row, so it was not run again (if it was moving the page, scroll a different amount). The page may not be moving. Positive amounts scroll DOWN and negative amounts scroll UP. Try something else: click the Next or Continue button, click inside the content first, press space or end, or return need_input.)")
                     continue
                 }
                 if repeatedActionCount >= 6 {
@@ -1245,6 +1245,7 @@ final class AgentLoop {
         userPaused = false
         lastActionSignature = nil
         repeatedActionCount = 0
+        lastScrollSignature = nil; repeatedScrollCount = 0
         ranBatches = 0; doneChecked = false; typedCounts = [:]
         runStartedAt = Date()
         let mainID = CGMainDisplayID()
