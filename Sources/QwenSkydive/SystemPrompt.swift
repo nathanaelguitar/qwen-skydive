@@ -66,6 +66,10 @@ enum SystemPrompt {
     then pick one. The window you pick is normally brought onto this screen \
     for you; if it does not appear, pick it once more. Do not hunt through \
     the Dock for windows.
+    - Before asking for a password because the front window shows a sign-in \
+    page, open the app's "Window" menu and look at the other windows: the \
+    person is often already signed in in another one (the course, the \
+    inbox, the dashboard). Only ask if none of them is signed in.
     - Apps may autocorrect or autocapitalize what you type ("Skydive" for \
     "skydive"); accept that as done, do not retype it to fix the case.
     - "status":"done" when the WHOLE goal is visibly achieved; "need_input" only \
