@@ -49,22 +49,24 @@ public struct AgentAction: Sendable, Codable {
 
 extension AgentResponse {
     /// The model often says "scroll down" and sends a negative amount (which the prompt defines
-    /// as UP), then repeats it for dozens of turns on a page that never moves. When its own words
-    /// name exactly one direction, and are plain (no negation, no talk of overshooting), and every
-    /// scroll in the batch has the same sign, trust the words and fix the sign.
+    /// as UP), then repeats it for dozens of turns on a page that never moves. The caller uses this
+    /// only when the model just sent the very same scroll again (so the first try ran as sent).
+    /// When its own words plainly name exactly one direction (whole words, no negation, no talk of
+    /// an earlier scroll) and every scroll in the batch has the same sign, set the sign to match.
     func withScrollSignFromWords() -> (response: AgentResponse, fixed: Int, note: String) {
         let scrolls = actions.compactMap { $0.kind == .scroll ? $0.amount : nil }.filter { $0.isFinite && $0 != 0 }
         guard !scrolls.isEmpty else { return (self, 0, "") }
         // A batch that scrolls both ways (go far, then nudge back) was planned on purpose.
         guard scrolls.allSatisfy({ $0 > 0 }) || scrolls.allSatisfy({ $0 < 0 }) else { return (self, 0, "") }
         let words = (thought + " " + (message ?? "")).lowercased()
-        let unclear = ["not scroll", "n't scroll", "no need to scroll", "instead of scroll", "stop scrolling",
-                       "overshot", "too far", "scrolled past", "back up", "back to the top", "back to the bottom"]
+        let unclear = ["not scroll", "n't scroll", "no need to scroll", "instead of scroll", "rather than",
+                       "stop scrolling", "overshot", "too far", "scrolled past", "went past", "missed",
+                       "previous scroll", "last scroll", "earlier", "back up", "back to the top", "back to the bottom"]
         guard !unclear.contains(where: { words.contains($0) }) else { return (self, 0, "") }
-        let down = ["scroll down", "scrolling down", "scrolls down", "scroll to the bottom", "scroll further down",
-                    "scroll the page down", "page down"].contains { words.contains($0) }
-        let up = ["scroll up", "scrolling up", "scrolls up", "scroll to the top", "scroll the page up",
-                  "page up"].contains { words.contains($0) }
+        func named(_ pattern: String) -> Bool { words.range(of: pattern, options: .regularExpression) != nil }
+        let gap = #"(?:\s+(?:the page|the screen|further|a bit|a little|more))*"#
+        let down = named(#"\bscroll(?:s|ing)?"# + gap + #"\s+down\b"#) || named(#"\bpage down\b"#)
+        let up = named(#"\bscroll(?:s|ing)?"# + gap + #"\s+up\b"#) || named(#"\bpage up\b"#)
         guard down != up else { return (self, 0, "") }
         var copy = self
         var fixed = 0

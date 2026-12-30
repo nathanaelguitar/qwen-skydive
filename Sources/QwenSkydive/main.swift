@@ -531,7 +531,11 @@ final class AgentLoop {
             let response: AgentResponse
             do {
                 let raw = try await request.value
-                let adjusted = raw.withScrollSignFromWords()
+                // First try runs as sent; only the very same scroll sent again is a wrong-way loop.
+                let rawScroll = Self.scrollSignature(raw.actions)
+                let sameAgain = rawScroll != nil && rawScroll == lastRawScrollSignature
+                lastRawScrollSignature = rawScroll
+                let adjusted = sameAgain ? raw.withScrollSignFromWords() : (response: raw, fixed: 0, note: "")
                 if adjusted.fixed > 0 { ActionLog.note("SCROLL_SIGN: flipped \(adjusted.fixed) scroll(s) to match what the model said (\(adjusted.note))") }
                 response = adjusted.response
             } catch is CancellationError {
@@ -1262,7 +1266,7 @@ final class AgentLoop {
         userPaused = false
         lastActionSignature = nil
         repeatedActionCount = 0
-        lastScrollSignature = nil; repeatedScrollCount = 0
+        lastScrollSignature = nil; repeatedScrollCount = 0; lastRawScrollSignature = nil
         ranBatches = 0; doneChecked = false; typedCounts = [:]
         runStartedAt = Date()
         let mainID = CGMainDisplayID()
@@ -1338,6 +1342,7 @@ final class AgentLoop {
     private var lastActionSignature: String?
     private var repeatedActionCount = 0
     private var lastScrollSignature: String?
+    private var lastRawScrollSignature: String?
     private var repeatedScrollCount = 0
     private var ranBatches = 0
     private var runStartedAt = Date()
