@@ -59,9 +59,10 @@ extension AgentResponse {
         // A batch that scrolls both ways (go far, then nudge back) was planned on purpose.
         guard scrolls.allSatisfy({ $0 > 0 }) || scrolls.allSatisfy({ $0 < 0 }) else { return (self, 0, "") }
         let words = (thought + " " + (message ?? "")).lowercased()
+            .replacingOccurrences(of: "\u{2019}", with: "'")
         let unclear = ["not scroll", "n't scroll", "no need to scroll", "instead of scroll", "rather than",
                        "stop scrolling", "overshot", "too far", "scrolled past", "went past", "missed",
-                       "previous scroll", "last scroll", "earlier", "back up", "back to the top", "back to the bottom"]
+                       "previous scroll", "last scroll", "earlier", "did not", "didn't", "n't need", "never", "no longer", "without", "back up", "back to the top", "back to the bottom"]
         guard !unclear.contains(where: { words.contains($0) }) else { return (self, 0, "") }
         func named(_ pattern: String) -> Bool { words.range(of: pattern, options: .regularExpression) != nil }
         let gap = #"(?:\s+(?:the page|the screen|further|a bit|a little|more))*"#
