@@ -1,6 +1,17 @@
 import AppKit
 import Foundation
 
+/// The text box; reports when it gets the keys so the pill can show it is ready for typing.
+@MainActor
+final class PanelField: NSTextField {
+    var onFocusChange: (Bool) -> Void = { _ in }
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange(true) }
+        return ok
+    }
+}
+
 /// The visual part of the panel, separate from the window so it can be
 /// rendered offscreen for a visual check. 312x68: a 280x36 pill plus room for
 /// the glow.
@@ -9,7 +20,7 @@ final class PanelView: NSView {
     static let size = NSSize(width: 312, height: 68)
     static let pillHeight: CGFloat = 36
 
-    let field = NSTextField()
+    let field = PanelField()
     let micButton = NSButton()
     let stopButton = NSButton()
     let pauseButton = NSButton()
@@ -17,6 +28,10 @@ final class PanelView: NSView {
     private let pill = NSView()
     private let dot = NSView()
     private var accent = NSColor.systemBlue
+    /// The "working" colour: a clear blue, brighter than the system cyan it replaced.
+    static let activeBlue = NSColor(calibratedRed: 0.26, green: 0.55, blue: 1.0, alpha: 1)
+    private var accented = false
+    private var focused = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -95,16 +110,38 @@ final class PanelView: NSView {
             .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
     }
 
-    /// Resting look: a neutral dot and hairline border, no glow.
+    /// Resting look: a neutral dot and hairline border; a soft blue glow while the box has the keys
+    /// (the person pressed the shortcut and can type).
     func setIdle() {
+        accented = false
         dot.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.38).cgColor
         dot.layer?.shadowOpacity = 0
-        pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        pill.layer?.shadowColor = NSColor.black.cgColor
-        pill.layer?.shadowOpacity = 0.4
-        pill.layer?.shadowRadius = 14
-        pill.layer?.shadowOffset = CGSize(width: 0, height: -4)
         dot.layer?.removeAllAnimations()
+        pill.layer?.removeAnimation(forKey: "glow")
+        applyRestOrFocus()
+    }
+
+    /// Soft glow while the text box is ready for typing and nothing is running.
+    func setFocused(_ on: Bool) {
+        focused = on
+        if !accented { applyRestOrFocus() }
+    }
+
+    private func applyRestOrFocus() {
+        if focused {
+            let blue = Self.activeBlue
+            pill.layer?.borderColor = blue.withAlphaComponent(0.8).cgColor
+            pill.layer?.shadowColor = blue.cgColor
+            pill.layer?.shadowOpacity = 0.55
+            pill.layer?.shadowRadius = 12
+            pill.layer?.shadowOffset = .zero
+        } else {
+            pill.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            pill.layer?.shadowColor = NSColor.black.cgColor
+            pill.layer?.shadowOpacity = 0.4
+            pill.layer?.shadowRadius = 14
+            pill.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -134,11 +171,25 @@ final class PanelView: NSView {
         dot.layer?.shadowOpacity = 0.9
         dot.layer?.shadowRadius = 5
         dot.layer?.shadowOffset = .zero
-        pill.layer?.borderColor = color.withAlphaComponent(0.85).cgColor
+        accented = true
+        let working = color == Self.activeBlue
+        pill.layer?.borderColor = color.withAlphaComponent(working ? 1.0 : 0.85).cgColor
         pill.layer?.shadowColor = color.cgColor
-        pill.layer?.shadowOpacity = 0.5
-        pill.layer?.shadowRadius = 12
+        pill.layer?.shadowOpacity = working ? 0.95 : 0.5
+        pill.layer?.shadowRadius = working ? 16 : 12
         pill.layer?.shadowOffset = .zero
+        pill.layer?.removeAnimation(forKey: "glow")
+        if working {
+            // A slow breathing glow around the rounded edge while the agent works.
+            let breathe = CABasicAnimation(keyPath: "shadowRadius")
+            breathe.fromValue = 9
+            breathe.toValue = 20
+            breathe.duration = 1.1
+            breathe.autoreverses = true
+            breathe.repeatCount = .infinity
+            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pill.layer?.add(breathe, forKey: "glow")
+        }
         dot.layer?.removeAllAnimations()
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1
@@ -146,7 +197,7 @@ final class PanelView: NSView {
         pulse.duration = 0.9
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
-        if color == .systemCyan { dot.layer?.add(pulse, forKey: "pulse") }
+        if working { dot.layer?.add(pulse, forKey: "pulse") }
     }
 
     func setMicOn(_ on: Bool) {
@@ -179,12 +230,17 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.frame.minY + 16
     }
 
-    /// Back to the top centre of the primary display (after a display change).
+    /// After a display change: back where the person left the pill if that spot is still on the
+    /// primary display, otherwise the top centre. Not saved as a new choice.
     func repositionOnPrimary() {
-        let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
-        panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
-                                     y: area.maxY - PanelView.size.height + 4))
+        movingProgrammatically = true
+        defer { movingProgrammatically = false }
+        if !restoreSavedPosition() {
+            let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
+            panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
+                                         y: area.maxY - PanelView.size.height + 4))
+        }
     }
 
     init(live: Bool) {
@@ -205,11 +261,20 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         // skip the mic shutdown and leave listening with no indicator.
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        panel.isMovableByWindowBackground = false
+        // Drag the pill anywhere by its background; text field and buttons keep their own clicks.
+        panel.isMovableByWindowBackground = true
         panel.contentView = view
         self.panel = panel
         super.init()
         view.field.delegate = self
+        view.field.onFocusChange = { [weak self] on in
+            guard let self else { return }
+            // The field editor is installed just after becomeFirstResponder returns.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.view.setFocused(on && self.panel.isKeyWindow && self.view.field.currentEditor() != nil)
+            }
+        }
         view.micButton.target = self
         view.micButton.action = #selector(micTapped)
         view.stopButton.target = self
@@ -219,6 +284,68 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         view.closeButton.target = self
         view.closeButton.action = #selector(closeTapped)
         setRunning(false)
+        restoreSavedPosition()
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelMoved() }
+        }
+        center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Glow only when typing would land: the field has the keys, not just the panel.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.view.setFocused(self.panel.isKeyWindow && self.view.field.currentEditor() != nil)
+                }
+            }
+        }
+        center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.view.setFocused(false) }
+        }
+    }
+
+    // MARK: Dragging
+
+    /// Called after the person (or a display change) moved the pill, so the speech bubble can follow.
+    var onMoved: () -> Void = {}
+    private static let originKey = "panelOrigin"
+
+    var pillCenterX: CGFloat { panel.frame.midX }
+
+    /// True while the app itself moves the pill (display change, restore, clamp): not a choice to save.
+    private var movingProgrammatically = false
+
+    private func panelMoved() {
+        guard !movingProgrammatically else { return }
+        // Keep the pill on the primary display: that is the display the agent sees, and where the
+        // HUD (speech bubble, confirm countdown) is drawn.
+        if let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame {
+            let f = panel.frame
+            let x = min(max(f.minX, area.minX), area.maxX - f.width)
+            let y = min(max(f.minY, area.minY - 16), area.maxY - f.height + 4)
+            if abs(x - f.minX) > 0.5 || abs(y - f.minY) > 0.5 {
+                movingProgrammatically = true
+                panel.setFrameOrigin(NSPoint(x: x, y: y))
+                movingProgrammatically = false
+            }
+        }
+        UserDefaults.standard.set([Double(panel.frame.origin.x), Double(panel.frame.origin.y)], forKey: Self.originKey)
+        onMoved()
+    }
+
+    /// Puts the pill back where the person last left it, if that spot is still on the primary display.
+    @discardableResult
+    private func restoreSavedPosition() -> Bool {
+        guard let saved = UserDefaults.standard.array(forKey: Self.originKey) as? [Double], saved.count == 2,
+              saved[0].isFinite, saved[1].isFinite,
+              let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame else { return false }
+        let frame = NSRect(x: saved[0], y: saved[1], width: PanelView.size.width, height: PanelView.size.height)
+        guard area.insetBy(dx: 20, dy: 20).intersects(frame) else { return false }
+        let wasMoving = movingProgrammatically
+        movingProgrammatically = true
+        panel.setFrameOrigin(NSPoint(x: min(max(frame.minX, area.minX), area.maxX - frame.width),
+                                     y: min(max(frame.minY, area.minY - 16), area.maxY - frame.height + 4)))
+        movingProgrammatically = wasMoving
+        return true
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -256,8 +383,11 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     /// Puts text back in the field (a submit that was held back keeps what was typed).
     func restoreDraft(_ text: String) { view.field.stringValue = text }
 
+    func controlTextDidEndEditing(_ obj: Notification) { view.setFocused(false) }
+
     func releaseFocus() {
         panel.makeFirstResponder(nil)
+        view.setFocused(false)
         panel.orderOut(nil)
         panel.orderFrontRegardless()
     }
@@ -291,7 +421,7 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         view.setPlaceholder(passThrough ? (micOn ? "Listening… Esc twice to stop" : "Working… Esc twice to stop")
                                         : (running ? "Type to steer" : "Talk or type"))
         view.setLive(live)
-        if running { view.setAccent(.systemCyan) } else { view.setIdle() }
+        if running { view.setAccent(PanelView.activeBlue) } else { view.setIdle() }
     }
 
     func setLive(_ value: Bool) {
@@ -305,12 +435,12 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     func setStatus(_ status: String) {
         switch status {
         case "acting":
-            view.setAccent(.systemCyan)
+            view.setAccent(PanelView.activeBlue)
             view.setPlaceholder(live ? "Working… Esc twice to stop" : "Working… type to steer")
         case "done": view.setAccent(.systemGreen); view.setPlaceholder("Done")
         case "need_input": view.setAccent(.systemOrange); view.setPlaceholder("Needs your input")
         case "paused": view.setAccent(.systemYellow); view.setPlaceholder("Paused — you have control")
-        case "starting": view.setAccent(.systemCyan); view.setPlaceholder("Connecting…")
+        case "starting": view.setAccent(PanelView.activeBlue); view.setPlaceholder("Connecting…")
         default: break
         }
         // A finished or blocked state fades back to the quiet resting look.
