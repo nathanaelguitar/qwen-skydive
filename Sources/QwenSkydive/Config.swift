@@ -47,27 +47,38 @@ public struct AgentAction: Sendable, Codable {
     }
 }
 
-/// The strict JSON schema Qwen4 must answer with.
 extension AgentResponse {
     /// The model often says "scroll down" and sends a negative amount (which the prompt defines
     /// as UP), then repeats it for dozens of turns on a page that never moves. When its own words
-    /// name exactly one direction, trust the words and fix the sign. Returns the number fixed.
-    func withScrollSignFromWords() -> (response: AgentResponse, fixed: Int) {
+    /// name exactly one direction, and are plain (no negation, no talk of overshooting), and every
+    /// scroll in the batch has the same sign, trust the words and fix the sign.
+    func withScrollSignFromWords() -> (response: AgentResponse, fixed: Int, note: String) {
+        let scrolls = actions.compactMap { $0.kind == .scroll ? $0.amount : nil }.filter { $0.isFinite && $0 != 0 }
+        guard !scrolls.isEmpty else { return (self, 0, "") }
+        // A batch that scrolls both ways (go far, then nudge back) was planned on purpose.
+        guard scrolls.allSatisfy({ $0 > 0 }) || scrolls.allSatisfy({ $0 < 0 }) else { return (self, 0, "") }
         let words = (thought + " " + (message ?? "")).lowercased()
-        let down = ["scroll down", "scrolling down", "scrolls down", "scroll to the bottom", "scroll further down"].contains { words.contains($0) }
-        let up = ["scroll up", "scrolling up", "scrolls up", "scroll back up", "scroll to the top"].contains { words.contains($0) }
-        guard down != up else { return (self, 0) }
+        let unclear = ["not scroll", "n't scroll", "no need to scroll", "instead of scroll", "stop scrolling",
+                       "overshot", "too far", "scrolled past", "back up", "back to the top", "back to the bottom"]
+        guard !unclear.contains(where: { words.contains($0) }) else { return (self, 0, "") }
+        let down = ["scroll down", "scrolling down", "scrolls down", "scroll to the bottom", "scroll further down",
+                    "scroll the page down", "page down"].contains { words.contains($0) }
+        let up = ["scroll up", "scrolling up", "scrolls up", "scroll to the top", "scroll the page up",
+                  "page up"].contains { words.contains($0) }
+        guard down != up else { return (self, 0, "") }
         var copy = self
         var fixed = 0
+        var note: [String] = []
         for i in copy.actions.indices where copy.actions[i].kind == .scroll {
             guard let amount = copy.actions[i].amount, amount.isFinite, amount != 0 else { continue }
             let wanted = down ? abs(amount) : -abs(amount)
-            if wanted != amount { copy.actions[i].amount = wanted; fixed += 1 }
+            if wanted != amount { copy.actions[i].amount = wanted; fixed += 1; note.append("\(amount)->\(wanted)") }
         }
-        return (copy, fixed)
+        return (copy, fixed, note.joined(separator: ","))
     }
 }
 
+/// The strict JSON schema Qwen4 must answer with.
 public struct AgentResponse: Sendable, Codable {
     public var thought: String
     /// What the model says to the person: plain words, addressed to them.
