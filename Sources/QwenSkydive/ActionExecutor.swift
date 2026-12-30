@@ -353,7 +353,7 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// The agent only sees the main display. If the app's front window is somewhere else (a
     /// second monitor), move that one window onto the main display so the model can see it.
-    static func bringWindowToMainDisplay(of app: NSRunningApplication) {
+    static func bringWindowToMainDisplay(of app: NSRunningApplication, why: String = "OPEN_APP") {
         guard AXIsProcessTrusted() else { return }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 1)
@@ -372,8 +372,17 @@ public final class ActionExecutor: @unchecked Sendable {
         var target = CGPoint(x: main.minX + 80, y: main.minY + 80)
         guard let newPos = AXValueCreate(.cgPoint, &target) else { return }
         if AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, newPos) == .success {
-            ActionLog.note("OPEN_APP moved \(app.localizedName ?? "the app")'s window to the main display")
+            ActionLog.note("\(why) moved \(app.localizedName ?? "the app")'s window to the main display")
         }
+    }
+
+    /// After a batch: the agent only sees the main display, so when it switched windows (the app's
+    /// Window menu, cmd+`, the Dock) and the one now in front sits on another display, pull that
+    /// window onto the main display. Never touches this app's own panel or windows already there.
+    static func bringFrontWindowToMainDisplay() {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        bringWindowToMainDisplay(of: app, why: "WINDOW_SWITCH")
     }
 
     static func appURL(named name: String) -> URL? {
