@@ -20,9 +20,11 @@ public final class OverlayHUD {
         window.setFrame(screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900), display: true)
     }
 
-    public func usePanel(bottomY: CGFloat) {
+    public func usePanel(bottomY: CGFloat, centerX: CGFloat? = nil) {
         canvas.panelMode = true
         canvas.bubbleAnchorY = bottomY - window.frame.minY
+        canvas.bubbleAnchorX = centerX.map { $0 - window.frame.minX }
+        canvas.needsDisplay = true
     }
 
     public init() {
@@ -114,6 +116,7 @@ final class HUDCanvas: NSView {
     private var message = ""
     var panelMode = false
     var bubbleAnchorY: CGFloat = 0
+    var bubbleAnchorX: CGFloat?
 
     func update(status: String, points: [[Double]], telemetry: String, message: String = "") {
         self.status = status
@@ -355,7 +358,7 @@ final class HUDCanvas: NSView {
                 with: NSSize(width: maxText, height: 400),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
             let bw = ceil(box.width) + 44, bh = ceil(box.height) + 32
-            let bubble = NSRect(x: bounds.midX - bw / 2, y: (panelMode ? bubbleAnchorY : pill.minY) - 14 - bh, width: bw, height: bh)
+            let bubble = NSRect(x: (panelMode ? (bubbleAnchorX ?? bounds.midX) : bounds.midX) - bw / 2, y: (panelMode ? bubbleAnchorY : pill.minY) - 14 - bh, width: bw, height: bh)
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -5), blur: 22,
                               color: NSColor.black.withAlphaComponent(0.28).cgColor)

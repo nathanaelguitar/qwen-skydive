@@ -1002,7 +1002,11 @@ final class AgentLoop {
             MainActor.assumeIsolated { Settings.shared.persistAPIKey() }
             H264ClipEncoder.removeOwnInFlightClips()   // ⌘Q or any normal exit mid-encode
         }
-        hud.usePanel(bottomY: panel.pillBottomY)
+        hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
+        panel.onMoved = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
+        }
         // ⌘H hides the whole app without going through the panel's hide():
         // stop listening there too, so no unseen recording continues.
         NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification,
@@ -1050,7 +1054,7 @@ final class AgentLoop {
                 }
                 panel.repositionOnPrimary()
                 self.hud.refreshScreen()
-                self.hud.usePanel(bottomY: panel.pillBottomY)
+                self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
             }
         }
 
