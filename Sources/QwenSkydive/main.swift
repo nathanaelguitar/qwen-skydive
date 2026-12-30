@@ -1547,6 +1547,7 @@ final class AgentLoop {
         if config.live != Settings.shared.live || submittedEndpoint != Settings.shared.endpointURL { panel?.clearDraft() }
         panel?.setLive(Settings.shared.live)
         panel?.setRunning(false)
+        if let panel { hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX) }   // back on the pill's screen
         panel?.setStatus(hudStatus)
     }
 
