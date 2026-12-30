@@ -47,6 +47,40 @@ public struct AgentAction: Sendable, Codable {
     }
 }
 
+extension AgentResponse {
+    /// The model often says "scroll down" and sends a negative amount (which the prompt defines
+    /// as UP), then repeats it for dozens of turns on a page that never moves. The caller uses this
+    /// only when the model just sent the very same scroll again (so the first try ran as sent).
+    /// When its own words plainly name exactly one direction (whole words, no negation, no talk of
+    /// an earlier scroll) and every scroll in the batch has the same sign, set the sign to match.
+    func withScrollSignFromWords() -> (response: AgentResponse, fixed: Int, note: String) {
+        let scrolls = actions.compactMap { $0.kind == .scroll ? $0.amount : nil }.filter { $0.isFinite && $0 != 0 }
+        guard !scrolls.isEmpty else { return (self, 0, "") }
+        // A batch that scrolls both ways (go far, then nudge back) was planned on purpose.
+        guard scrolls.allSatisfy({ $0 > 0 }) || scrolls.allSatisfy({ $0 < 0 }) else { return (self, 0, "") }
+        let words = (thought + " " + (message ?? "")).lowercased()
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+        let unclear = ["not scroll", "n't scroll", "no need to scroll", "instead of scroll", "rather than",
+                       "stop scrolling", "overshot", "too far", "scrolled past", "went past", "missed",
+                       "previous scroll", "last scroll", "earlier", "did not", "didn't", "n't need", "never", "no longer", "without", "back up", "back to the top", "back to the bottom"]
+        guard !unclear.contains(where: { words.contains($0) }) else { return (self, 0, "") }
+        func named(_ pattern: String) -> Bool { words.range(of: pattern, options: .regularExpression) != nil }
+        let gap = #"(?:\s+(?:the page|the screen|further|a bit|a little|more))*"#
+        let down = named(#"\bscroll(?:s|ing)?"# + gap + #"\s+down\b"#) || named(#"\bpage down\b"#)
+        let up = named(#"\bscroll(?:s|ing)?"# + gap + #"\s+up\b"#) || named(#"\bpage up\b"#)
+        guard down != up else { return (self, 0, "") }
+        var copy = self
+        var fixed = 0
+        var note: [String] = []
+        for i in copy.actions.indices where copy.actions[i].kind == .scroll {
+            guard let amount = copy.actions[i].amount, amount.isFinite, amount != 0 else { continue }
+            let wanted = down ? abs(amount) : -abs(amount)
+            if wanted != amount { copy.actions[i].amount = wanted; fixed += 1; note.append("\(amount)->\(wanted)") }
+        }
+        return (copy, fixed, note.joined(separator: ","))
+    }
+}
+
 /// The strict JSON schema Qwen4 must answer with.
 public struct AgentResponse: Sendable, Codable {
     public var thought: String
