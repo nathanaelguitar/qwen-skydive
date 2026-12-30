@@ -358,7 +358,13 @@ final class HUDCanvas: NSView {
                 with: NSSize(width: maxText, height: 400),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
             let bw = ceil(box.width) + 44, bh = ceil(box.height) + 32
-            let bubble = NSRect(x: (panelMode ? (bubbleAnchorX ?? bounds.midX) : bounds.midX) - bw / 2, y: (panelMode ? bubbleAnchorY : pill.minY) - 14 - bh, width: bw, height: bh)
+            var bx = (panelMode ? (bubbleAnchorX ?? bounds.midX) : bounds.midX) - bw / 2
+            var by = (panelMode ? bubbleAnchorY : pill.minY) - 14 - bh
+            // Dragged near the bottom: put the bubble above the pill instead of off the screen.
+            if panelMode, by < bounds.minY + 8 { by = bubbleAnchorY + 36 + 14 }
+            bx = min(max(bx, bounds.minX + 8), max(bounds.minX + 8, bounds.maxX - bw - 8))
+            by = min(max(by, bounds.minY + 8), max(bounds.minY + 8, bounds.maxY - bh - 8))
+            let bubble = NSRect(x: bx, y: by, width: bw, height: bh)
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -5), blur: 22,
                               color: NSColor.black.withAlphaComponent(0.28).cgColor)

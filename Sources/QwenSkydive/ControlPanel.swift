@@ -219,12 +219,17 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.frame.minY + 16
     }
 
-    /// Back to the top centre of the primary display (after a display change).
+    /// After a display change: back where the person left the pill if that spot is still on the
+    /// primary display, otherwise the top centre. Not saved as a new choice.
     func repositionOnPrimary() {
-        let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
-        panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
-                                     y: area.maxY - PanelView.size.height + 4))
+        movingProgrammatically = true
+        defer { movingProgrammatically = false }
+        if !restoreSavedPosition() {
+            let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
+            panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
+                                         y: area.maxY - PanelView.size.height + 4))
+        }
     }
 
     init(live: Bool) {
@@ -266,7 +271,13 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
             MainActor.assumeIsolated { self?.panelMoved() }
         }
         center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: panel, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.view.setFocused(true) }
+            MainActor.assumeIsolated {
+                // Glow only when typing would land: the field has the keys, not just the panel.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.view.setFocused(self.panel.isKeyWindow && self.view.field.currentEditor() != nil)
+                }
+            }
         }
         center.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.view.setFocused(false) }
@@ -281,18 +292,41 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
 
     var pillCenterX: CGFloat { panel.frame.midX }
 
+    /// True while the app itself moves the pill (display change, restore, clamp): not a choice to save.
+    private var movingProgrammatically = false
+
     private func panelMoved() {
+        guard !movingProgrammatically else { return }
+        // Keep the pill on the primary display: that is the display the agent sees, and where the
+        // HUD (speech bubble, confirm countdown) is drawn.
+        if let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame {
+            let f = panel.frame
+            let x = min(max(f.minX, area.minX), area.maxX - f.width)
+            let y = min(max(f.minY, area.minY - 16), area.maxY - f.height + 4)
+            if abs(x - f.minX) > 0.5 || abs(y - f.minY) > 0.5 {
+                movingProgrammatically = true
+                panel.setFrameOrigin(NSPoint(x: x, y: y))
+                movingProgrammatically = false
+            }
+        }
         UserDefaults.standard.set([Double(panel.frame.origin.x), Double(panel.frame.origin.y)], forKey: Self.originKey)
         onMoved()
     }
 
-    /// Puts the pill back where the person last left it, if that spot is still on a connected screen.
-    private func restoreSavedPosition() {
+    /// Puts the pill back where the person last left it, if that spot is still on the primary display.
+    @discardableResult
+    private func restoreSavedPosition() -> Bool {
         guard let saved = UserDefaults.standard.array(forKey: Self.originKey) as? [Double], saved.count == 2,
-              saved[0].isFinite, saved[1].isFinite else { return }
+              saved[0].isFinite, saved[1].isFinite,
+              let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame else { return false }
         let frame = NSRect(x: saved[0], y: saved[1], width: PanelView.size.width, height: PanelView.size.height)
-        guard NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: 20, dy: 20).intersects(frame) }) else { return }
-        panel.setFrameOrigin(frame.origin)
+        guard area.insetBy(dx: 20, dy: 20).intersects(frame) else { return false }
+        let wasMoving = movingProgrammatically
+        movingProgrammatically = true
+        panel.setFrameOrigin(NSPoint(x: min(max(frame.minX, area.minX), area.maxX - frame.width),
+                                     y: min(max(frame.minY, area.minY - 16), area.maxY - frame.height + 4)))
+        movingProgrammatically = wasMoving
+        return true
     }
 
     var isVisible: Bool { panel.isVisible }
