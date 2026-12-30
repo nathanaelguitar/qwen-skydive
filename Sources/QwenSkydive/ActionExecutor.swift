@@ -353,21 +353,22 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// The agent only sees the main display. If the app's front window is somewhere else (a
     /// second monitor), move that one window onto the main display so the model can see it.
-    static func bringWindowToMainDisplay(of app: NSRunningApplication, why: String = "OPEN_APP") {
-        guard AXIsProcessTrusted() else { return }
+    @discardableResult
+    static func bringWindowToMainDisplay(of app: NSRunningApplication, why: String = "OPEN_APP") -> Bool {
+        guard AXIsProcessTrusted() else { return false }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 1)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success
                 || AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &value) == .success,
-              let window = value, CFGetTypeID(window) == AXUIElementGetTypeID() else { return }
+              let window = value, CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
         let win = window as! AXUIElement
         AXUIElementSetMessagingTimeout(win, 1)   // a timeout set on one element covers only that element
         var posRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
-              let posRef, CFGetTypeID(posRef) == AXValueGetTypeID() else { return }
+              let posRef, CFGetTypeID(posRef) == AXValueGetTypeID() else { return false }
         var pos = CGPoint.zero
-        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pos) else { return }
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pos) else { return false }
         var size = CGSize(width: 80, height: 80)
         var sizeRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeRef) == .success,
@@ -377,12 +378,14 @@ public final class ActionExecutor: @unchecked Sendable {
         }
         let main = CGDisplayBounds(CGMainDisplayID())
         // Judged by the window's centre, so a window mostly on the main display stays put.
-        if main.contains(CGPoint(x: pos.x + size.width / 2, y: pos.y + size.height / 2)) { return }
+        if main.contains(CGPoint(x: pos.x + size.width / 2, y: pos.y + size.height / 2)) { return false }
         var target = CGPoint(x: main.minX + 80, y: main.minY + 80)
-        guard let newPos = AXValueCreate(.cgPoint, &target) else { return }
+        guard let newPos = AXValueCreate(.cgPoint, &target) else { return false }
         if AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, newPos) == .success {
             ActionLog.note("\(why) moved \(app.localizedName ?? "the app")'s window to the main display")
+            return true
         }
+        return false
     }
 
     /// Identity of the front app's focused window (process and window hash), to tell whether a batch
@@ -409,10 +412,11 @@ public final class ActionExecutor: @unchecked Sendable {
     /// app's Window menu, the Dock, cmd+tab) and the one now in front sits on another display, pull
     /// it onto the main display. Does nothing when the front window is the same as before the batch,
     /// so a window the person keeps on another display is left alone. Blocking: run off the main actor.
-    static func bringFrontWindowToMainDisplay(ifChangedFrom before: FrontWindowID?) {
+    @discardableResult
+    static func bringFrontWindowToMainDisplay(ifChangedFrom before: FrontWindowID?) -> Bool {
         guard let now = frontWindowID(), now != before,
-              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == now.pid else { return }
-        bringWindowToMainDisplay(of: app, why: "WINDOW_SWITCH")
+              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == now.pid else { return false }
+        return bringWindowToMainDisplay(of: app, why: "WINDOW_SWITCH")
     }
 
     static func appURL(named name: String) -> URL? {
