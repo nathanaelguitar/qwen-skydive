@@ -883,6 +883,10 @@ final class AgentLoop {
                 return true
             }
         }
+        // The agent's own cursor follows the clicks as they happen, never the plan.
+        executor.pointerHandler = { [weak self] point in
+            Task { @MainActor in self?.hud.moveCursor(toNormalized: [point], ripples: true) }
+        }
         executor.confirmHandler = { [weak self] reason in
             guard let self else { return true }
             return await self.confirmCountdown(reason)
