@@ -12,28 +12,33 @@ public final class OverlayHUD {
     private var hideWorkItem: DispatchWorkItem?
     private var generation = 0
 
-    /// In panel mode the control panel is the status UI, so the HUD draws no
-    /// pill and anchors the speech bubble under the panel's bottom edge.
-    /// Follows the primary display after it was changed or unplugged.
-    public func refreshScreen() {
-        let screen = NSScreen.screens.first ?? NSScreen.main
+    /// The pill's centre in screen coordinates: the HUD covers the screen the pill is on.
+    private var pillPoint: NSPoint?
+
+    /// Follows the pill's screen after a display was changed or unplugged.
+    public func refreshScreen() { applyScreen() }
+
+    private func applyScreen() {
+        let screen = pillPoint.flatMap { TargetDisplay.screen(containing: $0) } ?? NSScreen.screens.first ?? NSScreen.main
         window.setFrame(screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900), display: true)
-        updateVisibleArea()
+        updateVisibleArea(on: screen)
     }
 
-    /// The part of the HUD canvas not covered by the menu bar and Dock, in canvas coordinates:
-    /// the speech bubble is kept inside it so it is never drawn behind the Dock.
-    private func updateVisibleArea() {
-        guard let screen = NSScreen.screens.first ?? NSScreen.main else { canvas.visibleArea = nil; return }
+    /// The part of the HUD canvas not covered by the menu bar and Dock, in canvas coordinates.
+    private func updateVisibleArea(on screen: NSScreen?) {
+        guard let screen else { canvas.visibleArea = nil; return }
         let v = screen.visibleFrame
         canvas.visibleArea = NSRect(x: v.minX - window.frame.minX, y: v.minY - window.frame.minY,
                                     width: v.width, height: v.height)
     }
 
+    /// In panel mode the control panel is the status UI, so the HUD draws no
+    /// pill and anchors the speech bubble under the panel's bottom edge.
     public func usePanel(bottomY: CGFloat, centerX: CGFloat? = nil) {
         canvas.panelMode = true
+        pillPoint = NSPoint(x: centerX ?? window.frame.midX, y: bottomY + 18)
+        applyScreen()
         canvas.bubbleAnchorY = bottomY - window.frame.minY
-        updateVisibleArea()
         canvas.bubbleAnchorX = centerX.map { $0 - window.frame.minX }
         canvas.needsDisplay = true
     }

@@ -230,8 +230,8 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         panel.frame.minY + 16
     }
 
-    /// After a display change: back where the person left the pill if that spot is still on the
-    /// primary display, otherwise the top centre. Not saved as a new choice.
+    /// After a display change: back where the person left the pill if that spot is still on a screen,
+    /// otherwise the top centre of the main display. Not saved as a new choice.
     func repositionOnPrimary() {
         movingProgrammatically = true
         defer { movingProgrammatically = false }
@@ -241,6 +241,26 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
             panel.setFrameOrigin(NSPoint(x: area.midX - PanelView.size.width / 2,
                                          y: area.maxY - PanelView.size.height + 4))
         }
+        syncTargetDisplay()
+    }
+
+    /// The pill itself, in screen coordinates (the panel is a little larger than the pill).
+    var pillFrame: NSRect {
+        NSRect(x: panel.frame.minX + 16, y: panel.frame.minY + 16, width: 280, height: 36)
+    }
+
+    /// The agent watches the display the pill is on. Not changed while a task runs.
+    private func syncTargetDisplay() {
+        guard !isRunning else { return }
+        let c = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        if let screen = TargetDisplay.screen(containing: c) { TargetDisplay.set(TargetDisplay.displayID(of: screen)) }
+    }
+
+    /// Usable area (no menu bar or Dock) of the screen the pill is on.
+    var pillArea: NSRect {
+        let c = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        return (TargetDisplay.screen(containing: c) ?? NSScreen.screens.first ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 860)
     }
 
     init(live: Bool) {
@@ -314,44 +334,63 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     /// True while the app itself moves the pill (display change, restore, clamp): not a choice to save.
     private var movingProgrammatically = false
 
+    private var settleWork: DispatchWorkItem?
+
     private func panelMoved() {
         guard !movingProgrammatically else { return }
-        // Keep the pill on the primary display: that is the display the agent sees, and where the
-        // HUD (speech bubble, confirm countdown) is drawn.
-        if let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame {
-            let f = panel.frame
-            let x = min(max(f.minX, area.minX), area.maxX - f.width)
-            let y = min(max(f.minY, area.minY - 16), area.maxY - f.height + 4)
-            if abs(x - f.minX) > 0.5 || abs(y - f.minY) > 0.5 {
-                movingProgrammatically = true
-                panel.setFrameOrigin(NSPoint(x: x, y: y))
-                movingProgrammatically = false
-            }
-        }
+        // The pill can go anywhere on any screen, even straddling two while it is dragged. The agent
+        // follows the screen the pill's centre is on; a moment after the drag stops, the pill is
+        // settled fully inside that screen.
+        syncTargetDisplay()
         UserDefaults.standard.set([Double(panel.frame.origin.x), Double(panel.frame.origin.y)], forKey: Self.originKey)
+        onMoved()
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.settleInsideScreen() }
+        }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func settleInsideScreen() {
+        let f = panel.frame
+        let area = pillArea
+        let x = min(max(f.minX, area.minX), area.maxX - f.width)
+        let y = min(max(f.minY, area.minY - 16), area.maxY - f.height + 4)
+        guard abs(x - f.minX) > 0.5 || abs(y - f.minY) > 0.5 else { return }
+        movingProgrammatically = true
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        movingProgrammatically = false
+        UserDefaults.standard.set([Double(x), Double(y)], forKey: Self.originKey)
         onMoved()
     }
 
-    /// Puts the pill back where the person last left it, if that spot is still on the primary display.
+    /// Puts the pill back where the person last left it, if that spot is still on a screen.
     @discardableResult
     private func restoreSavedPosition() -> Bool {
         guard let saved = UserDefaults.standard.array(forKey: Self.originKey) as? [Double], saved.count == 2,
-              saved[0].isFinite, saved[1].isFinite,
-              let area = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame else { return false }
+              saved[0].isFinite, saved[1].isFinite else { return false }
         let frame = NSRect(x: saved[0], y: saved[1], width: PanelView.size.width, height: PanelView.size.height)
-        guard area.insetBy(dx: 20, dy: 20).intersects(frame) else { return false }
+        guard NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: 20, dy: 20).intersects(frame) }),
+              let screen = TargetDisplay.screen(containing: NSPoint(x: frame.midX, y: frame.midY)) else { return false }
+        let area = screen.visibleFrame
         let wasMoving = movingProgrammatically
         movingProgrammatically = true
         panel.setFrameOrigin(NSPoint(x: min(max(frame.minX, area.minX), area.maxX - frame.width),
                                      y: min(max(frame.minY, area.minY - 16), area.maxY - frame.height + 4)))
         movingProgrammatically = wasMoving
+        syncTargetDisplay()
         return true
     }
 
     var isVisible: Bool { panel.isVisible }
 
+    /// Called when the pill appears or goes away, so the reply beside it does too.
+    var onVisibilityChange: (Bool) -> Void = { _ in }
+
     func show() {
         panel.orderFrontRegardless()
+        onVisibilityChange(true)
         // During a live run the agent types: the panel must not take the keys.
         if isRunning && live { return }
         panel.makeKey()
@@ -362,12 +401,14 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     /// so stray typing in another app can never become a task.
     func showQuietly() {
         panel.orderFrontRegardless()
+        onVisibilityChange(true)
     }
 
     /// Called whenever the panel is dismissed: a goal still waiting on a server check is dropped.
     var onDismiss: () -> Void = {}
     func hide() {
         panel.orderOut(nil)
+        onVisibilityChange(false)
         onDismiss()
         // A hidden panel must not keep listening.
         if micOn { setMic(false); onMic(false) }

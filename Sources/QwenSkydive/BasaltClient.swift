@@ -160,6 +160,21 @@ public final class BasaltClient: @unchecked Sendable {
         let usage: Usage?
     }
 
+    /// The reply as words for the person, when the model answered in plain text and not JSON. Nil for
+    /// anything that looks like a broken or cut-off JSON reply, or for no text at all.
+    static func proseReply(from raw: String) -> String? {
+        var text = raw
+        while let open = text.range(of: "<think>"), let close = text.range(of: "</think>", range: open.upperBound..<text.endIndex) {
+            text.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        if let close = text.range(of: "</think>") { text = String(text[close.upperBound...]) }
+        else if text.contains("<think>") { return nil }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, text.count <= 4000 else { return nil }
+        if text.contains("\"status\"") || text.contains("\"actions\"") || text.hasPrefix("{") || text.hasPrefix("```") { return nil }
+        return text
+    }
+
     /// Strips code fences and any prose around the JSON object.
     static func extractJSONObject(from raw: String) -> String? {
         var text = raw
@@ -236,10 +251,17 @@ public final class BasaltClient: @unchecked Sendable {
               let jsonData = json.data(using: .utf8),
               var parsed = try? JSONDecoder().decode(AgentResponse.self, from: jsonData)
         else {
-            // Remember that the turn failed, but not the rambling itself: keeping it would
-            // teach the model to keep rambling.
-            commitTurn(videoBase64: videoBase64,
-                       reply: "{\"thought\": \"(my last reply was not valid JSON)\", \"status\": \"acting\", \"actions\": []}")
+            // Plain words instead of the JSON schema (a chat-style question, a conversational reply):
+            // that is an answer for the person. Show it and end the task; do not loop on it.
+            if let prose = Self.proseReply(from: raw) {
+                let reply = AgentResponse(thought: prose, message: prose,
+                                          status: prose.hasSuffix("?") ? .needInput : .done, actions: [])
+                let encoded = (try? JSONEncoder().encode(reply)).flatMap { String(data: $0, encoding: .utf8) } ?? raw
+                commitTurn(videoBase64: videoBase64, reply: encoded)
+                return reply
+            }
+            // Broken or cut-off JSON: the turn is dropped, not remembered. A stand-in reply in the
+            // history gets copied back by the model, so the next clip is simply sent again.
             throw ClientError("model did not return the JSON schema: \(raw.prefix(200))")
         }
         parsed.actions.removeAll { action in
