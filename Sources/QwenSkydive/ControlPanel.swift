@@ -1,6 +1,17 @@
 import AppKit
 import Foundation
 
+/// The text box; reports when it gets the keys so the pill can show it is ready for typing.
+@MainActor
+final class PanelField: NSTextField {
+    var onFocusChange: (Bool) -> Void = { _ in }
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange(true) }
+        return ok
+    }
+}
+
 /// The visual part of the panel, separate from the window so it can be
 /// rendered offscreen for a visual check. 312x68: a 280x36 pill plus room for
 /// the glow.
@@ -9,7 +20,7 @@ final class PanelView: NSView {
     static let size = NSSize(width: 312, height: 68)
     static let pillHeight: CGFloat = 36
 
-    let field = NSTextField()
+    let field = PanelField()
     let micButton = NSButton()
     let stopButton = NSButton()
     let pauseButton = NSButton()
@@ -256,6 +267,14 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
         self.panel = panel
         super.init()
         view.field.delegate = self
+        view.field.onFocusChange = { [weak self] on in
+            guard let self else { return }
+            // The field editor is installed just after becomeFirstResponder returns.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.view.setFocused(on && self.panel.isKeyWindow && self.view.field.currentEditor() != nil)
+            }
+        }
         view.micButton.target = self
         view.micButton.action = #selector(micTapped)
         view.stopButton.target = self
@@ -364,8 +383,11 @@ final class ControlPanel: NSObject, NSTextFieldDelegate {
     /// Puts text back in the field (a submit that was held back keeps what was typed).
     func restoreDraft(_ text: String) { view.field.stringValue = text }
 
+    func controlTextDidEndEditing(_ obj: Notification) { view.setFocused(false) }
+
     func releaseFocus() {
         panel.makeFirstResponder(nil)
+        view.setFocused(false)
         panel.orderOut(nil)
         panel.orderFrontRegardless()
     }

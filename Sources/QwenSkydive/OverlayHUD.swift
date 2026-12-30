@@ -18,11 +18,22 @@ public final class OverlayHUD {
     public func refreshScreen() {
         let screen = NSScreen.screens.first ?? NSScreen.main
         window.setFrame(screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900), display: true)
+        updateVisibleArea()
+    }
+
+    /// The part of the HUD canvas not covered by the menu bar and Dock, in canvas coordinates:
+    /// the speech bubble is kept inside it so it is never drawn behind the Dock.
+    private func updateVisibleArea() {
+        guard let screen = NSScreen.screens.first ?? NSScreen.main else { canvas.visibleArea = nil; return }
+        let v = screen.visibleFrame
+        canvas.visibleArea = NSRect(x: v.minX - window.frame.minX, y: v.minY - window.frame.minY,
+                                    width: v.width, height: v.height)
     }
 
     public func usePanel(bottomY: CGFloat, centerX: CGFloat? = nil) {
         canvas.panelMode = true
         canvas.bubbleAnchorY = bottomY - window.frame.minY
+        updateVisibleArea()
         canvas.bubbleAnchorX = centerX.map { $0 - window.frame.minX }
         canvas.needsDisplay = true
     }
@@ -117,6 +128,7 @@ final class HUDCanvas: NSView {
     var panelMode = false
     var bubbleAnchorY: CGFloat = 0
     var bubbleAnchorX: CGFloat?
+    var visibleArea: NSRect?
 
     func update(status: String, points: [[Double]], telemetry: String, message: String = "") {
         self.status = status
@@ -358,12 +370,13 @@ final class HUDCanvas: NSView {
                 with: NSSize(width: maxText, height: 400),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
             let bw = ceil(box.width) + 44, bh = ceil(box.height) + 32
+            let region = visibleArea ?? bounds
             var bx = (panelMode ? (bubbleAnchorX ?? bounds.midX) : bounds.midX) - bw / 2
             var by = (panelMode ? bubbleAnchorY : pill.minY) - 14 - bh
-            // Dragged near the bottom: put the bubble above the pill instead of off the screen.
-            if panelMode, by < bounds.minY + 8 { by = bubbleAnchorY + 36 + 14 }
-            bx = min(max(bx, bounds.minX + 8), max(bounds.minX + 8, bounds.maxX - bw - 8))
-            by = min(max(by, bounds.minY + 8), max(bounds.minY + 8, bounds.maxY - bh - 8))
+            // Dragged near the bottom or the Dock: put the bubble above the pill instead.
+            if panelMode, by < region.minY + 8 { by = bubbleAnchorY + 36 + 14 }
+            bx = min(max(bx, region.minX + 8), max(region.minX + 8, region.maxX - bw - 8))
+            by = min(max(by, region.minY + 8), max(region.minY + 8, region.maxY - bh - 8))
             let bubble = NSRect(x: bx, y: by, width: bw, height: bh)
             context.saveGState()
             context.setShadow(offset: CGSize(width: 0, height: -5), blur: 22,
