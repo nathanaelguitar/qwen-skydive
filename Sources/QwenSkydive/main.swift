@@ -374,7 +374,7 @@ final class AgentLoop {
             }
             // Permissions can change during the wait above; live control needs
             // both Accessibility and the working Esc-twice stop.
-            if config.live && (!AXIsProcessTrusted() || !killSwitchHealthy) {
+            if config.live && (!AXIsProcessTrusted() || (!killSwitchHealthy && !IsSecureEventInputEnabled())) {
                 conclude(status: 1, hudStatus: "need_input",
                          message: "I can’t act until Accessibility and Input Monitoring are allowed.")
                 return
@@ -711,16 +711,19 @@ final class AgentLoop {
     /// lost its Esc-twice stop.
     private func killSwitchLost() -> Bool {
         guard config.live else { return false }
-        if killSwitchHealthy && !AXIsProcessTrusted() {
+        if !AXIsProcessTrusted() {
             // Accessibility was revoked mid-run: the agent can no longer act.
             stopReason = "Accessibility was turned off, so I stopped."
             interrupt()
             return true
         }
         guard !killSwitchHealthy else { return false }
-        stopReason = IsSecureEventInputEnabled()
-            ? "Another app is hiding keystrokes (a password field or Secure Keyboard Entry), so Esc ×2 can’t stop me. I stopped; try again when it’s off."
-            : "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again."
+        // Secure Input (a password field, Secure Keyboard Entry, the login window) hides keys from
+        // every listener, so Esc ×2 cannot work. The owner chose to keep running anyway. The panel
+        // itself is click-through during a live run, so to stop: the menu bar item (Stop/Pause/Quit),
+        // the fn shortcut (a modifier event, which Secure Input does not hide), or Force Quit.
+        if IsSecureEventInputEnabled() { return false }
+        stopReason = "Esc ×2 stopped working, so I stopped. Allow Input Monitoring, then try again."
         interrupt()
         return true
     }
@@ -1256,12 +1259,7 @@ final class AgentLoop {
             showSetup(firstRun: false)
             return
         }
-        if Settings.shared.live && !killSwitchHealthy && IsSecureEventInputEnabled() {
-            present(status: "need_input", points: [], telemetry: "",
-                    message: "Another app is hiding keystrokes (a password field or Secure Keyboard Entry), so Esc twice couldn’t stop me. Close it and try again.", seconds: 6)
-            return
-        }
-        if Settings.shared.live && !killSwitchHealthy {
+        if Settings.shared.live && !killSwitchHealthy && !IsSecureEventInputEnabled() {
             present(status: "need_input", points: [], telemetry: "",
                     message: "Allow Input Monitoring first so Esc twice can always stop me.", seconds: 6)
             Permission.inputMonitoring.request()
