@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuartzCore
 
 /// Transparent, click-through HUD: target reticles at the model's
 /// `point_2d` coordinates, a status badge, and token/latency telemetry.
@@ -57,6 +58,7 @@ public final class OverlayHUD {
         let mine = generation
         canvas.update(status: status, points: points, telemetry: telemetry, message: message)
         canvas.needsDisplay = true
+        if status == "acting" { canvas.glideCursor(toNormalized: points) }
         hideWorkItem?.cancel()
         canvas.alphaValue = 1
         let work = DispatchWorkItem { [weak self] in
@@ -68,7 +70,7 @@ public final class OverlayHUD {
                 MainActor.assumeIsolated {
                     // A newer present() during the fade owns the canvas now.
                     guard let self, self.generation == mine else { return }
-                    self.canvas.clear(); self.canvas.needsDisplay = true
+                    self.canvas.clear(); self.canvas.hideCursor(); self.canvas.needsDisplay = true
                 }
             })
         }
@@ -82,6 +84,7 @@ public final class OverlayHUD {
         generation += 1
         canvas.alphaValue = 1
         canvas.clear()
+        canvas.hideCursor(immediately: true)
         canvas.needsDisplay = true
     }
 }
@@ -111,6 +114,123 @@ final class HUDCanvas: NSView {
     }
 
     override var isFlipped: Bool { false }
+
+    // MARK: Agent cursor
+    // The agent's own pointer: a cyan arrow that glides to each target and ripples where it
+    // clicks, so it is never mistaken for the person's mouse (the real pointer still moves,
+    // and stays visible so the person can grab it to take over).
+    private let cursorLayer = CAShapeLayer()
+    private var cursorTip: CGPoint?
+    private var cursorReady = false
+
+    private func prepareCursor() {
+        guard !cursorReady else { return }
+        cursorReady = true
+        wantsLayer = true
+        // Arrow with its tip at the top-left of the layer (layer space is y-up).
+        let arrow = CGMutablePath()
+        arrow.move(to: CGPoint(x: 1, y: 27))
+        arrow.addLine(to: CGPoint(x: 1, y: 6))
+        arrow.addLine(to: CGPoint(x: 6.5, y: 11))
+        arrow.addLine(to: CGPoint(x: 10, y: 3))
+        arrow.addLine(to: CGPoint(x: 14, y: 5))
+        arrow.addLine(to: CGPoint(x: 10.5, y: 13))
+        arrow.addLine(to: CGPoint(x: 18, y: 13))
+        arrow.closeSubpath()
+        cursorLayer.path = arrow
+        cursorLayer.bounds = CGRect(x: 0, y: 0, width: 20, height: 28)
+        cursorLayer.anchorPoint = CGPoint(x: 1.0 / 20.0, y: 27.0 / 28.0)   // the tip is the hotspot
+        cursorLayer.fillColor = NSColor.systemCyan.cgColor
+        cursorLayer.strokeColor = NSColor.white.cgColor
+        cursorLayer.lineWidth = 1.6
+        cursorLayer.lineJoin = .round
+        cursorLayer.shadowColor = NSColor.black.cgColor
+        cursorLayer.shadowOpacity = 0.4
+        cursorLayer.shadowRadius = 4
+        cursorLayer.shadowOffset = CGSize(width: 0, height: -2)
+        cursorLayer.opacity = 0
+        cursorLayer.zPosition = 10
+        layer?.addSublayer(cursorLayer)
+    }
+
+    private func screenPoint(_ point: [Double]) -> CGPoint? {
+        guard point.count == 2, point[0].isFinite, point[1].isFinite else { return nil }
+        let x = bounds.minX + bounds.width * CGFloat(min(max(point[0], 0), 1000) / 1000.0)
+        let y = bounds.minY + bounds.height * (1.0 - CGFloat(min(max(point[1], 0), 1000) / 1000.0))
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Glides the agent cursor through the model's points (0..1000 grid) and ripples at each.
+    func glideCursor(toNormalized normalized: [[Double]]) {
+        let targets = normalized.compactMap(screenPoint)
+        guard let last = targets.last else { return }
+        prepareCursor()
+        let start = cursorTip ?? targets[0]
+        let appearing = cursorTip == nil || cursorLayer.opacity < 0.5
+        let step = 0.4
+        let total = max(0.35, step * Double(targets.count))
+        let path = CGMutablePath()
+        path.move(to: start)
+        for t in targets { path.addLine(to: t) }
+        let glide = CAKeyframeAnimation(keyPath: "position")
+        glide.path = path
+        glide.duration = total
+        glide.calculationMode = .paced
+        glide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursorLayer.removeAllAnimations()
+        cursorLayer.position = last
+        cursorLayer.opacity = 1
+        CATransaction.commit()
+        cursorLayer.add(glide, forKey: "glide")
+        if appearing {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.15
+            cursorLayer.add(fade, forKey: "fadeIn")
+        }
+        cursorTip = last
+        let each = total / Double(targets.count)
+        for (i, t) in targets.enumerated() { ripple(at: t, after: each * Double(i + 1)) }
+    }
+
+    private func ripple(at point: CGPoint, after delay: Double) {
+        let ring = CAShapeLayer()
+        ring.path = CGPath(ellipseIn: CGRect(x: -8, y: -8, width: 16, height: 16), transform: nil)
+        ring.position = point
+        ring.fillColor = NSColor.systemCyan.withAlphaComponent(0.25).cgColor
+        ring.strokeColor = NSColor.systemCyan.cgColor
+        ring.lineWidth = 2
+        ring.opacity = 0
+        ring.zPosition = 9
+        layer?.addSublayer(ring)
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.6; grow.toValue = 3.2
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.9; fade.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [grow, fade]
+        group.duration = 0.5
+        group.beginTime = CACurrentMediaTime() + delay
+        group.fillMode = .backwards
+        ring.add(group, forKey: "ripple")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.6) { ring.removeFromSuperlayer() }
+    }
+
+    func hideCursor(immediately: Bool = false) {
+        guard cursorReady else { return }
+        cursorTip = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursorLayer.removeAllAnimations()
+        cursorLayer.opacity = 0
+        CATransaction.commit()
+        if !immediately {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.3
+            cursorLayer.add(fade, forKey: "fadeOut")
+        }
+    }
 
     /// Dot color by agent state: acting, done, waiting on the user, idle.
     private func stateColor() -> NSColor {
