@@ -275,8 +275,8 @@ public final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @
                 "Screen Recording permission is required (System Settings -> Privacy & Security -> Screen Recording). \(error.localizedDescription)")
         }
         // Capture the same display the executor maps clicks onto. SCShareableContent
-        // does not promise that the main display comes first, so match by ID.
-        let mainDisplayID = CGMainDisplayID()
+        // does not promise that the main display comes first, so match by ID (the display the pill is on).
+        let mainDisplayID = TargetDisplay.id
         guard let display = content.displays.first(where: { $0.displayID == mainDisplayID })
             ?? content.displays.first else { throw RecorderError.noDisplay }
 

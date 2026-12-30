@@ -190,6 +190,7 @@ final class AgentLoop {
     private let recorder: ScreenRecorder
     private var executor: ActionExecutor
     private let hud: OverlayHUD
+    private let replyBubble = ReplyBubble()
     private let monitor: InterruptMonitor
     private var voice: VoiceInputManager?
     private var currentRequest: Task<AgentResponse, Error>?
@@ -300,7 +301,7 @@ final class AgentLoop {
                                                    object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.running, self.mainDisplayChanged() else { return }
-                    self.stopReason = "The main display changed, so I stopped."
+                    self.stopReason = "The display changed, so I stopped."
                     self.interrupt()
                 }
             }
@@ -385,7 +386,7 @@ final class AgentLoop {
         }
         // Command-line runs record the main display too, or the display-change stop could never fire.
         if runDisplay == nil || !panelMode {
-            let mainID = CGMainDisplayID()
+            let mainID = TargetDisplay.id
             runDisplay = (mainID, CGDisplayBounds(mainID))
         }
         failedRequests = 0
@@ -1005,7 +1006,12 @@ final class AgentLoop {
         hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
         panel.onMoved = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
+            if !self.running { self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX) }   // the HUD stays on the screen the run watches
+            self.replyBubble.place(pill: panel.pillFrame, area: panel.pillArea)
+        }
+        panel.onVisibilityChange = { [weak self, weak panel] visible in
+            guard let self, let panel else { return }
+            self.replyBubble.setPanelVisible(visible, pill: panel.pillFrame, area: panel.pillArea)
         }
         // ⌘H hides the whole app without going through the panel's hide():
         // stop listening there too, so no unseen recording continues.
@@ -1048,13 +1054,14 @@ final class AgentLoop {
                 // The model saw the old primary display; actions would land on
                 // a different one. End a live run instead of guessing.
                 if self.running, self.mainDisplayChanged() {
-                    ActionLog.note("DISPLAY changed: main display id/bounds differ from the run's start")
-                    self.stopReason = "The main display changed, so I stopped. Start the task again."
+                    ActionLog.note("DISPLAY changed: the watched display's id/bounds differ from the run's start")
+                    self.stopReason = "The display changed, so I stopped. Start the task again."
                     self.interrupt()
                 }
                 panel.repositionOnPrimary()
                 self.hud.refreshScreen()
                 self.hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX)
+                self.replyBubble.place(pill: panel.pillFrame, area: panel.pillArea)
             }
         }
 
@@ -1181,6 +1188,7 @@ final class AgentLoop {
 
     private func submitChecked(_ text: String) {
         if running { injectSteering(text); return }
+        replyBubble.dismiss()   // a new task: the last reply is done with
         guard panelMode else { return }
         // Any rejection below gives the typed task back instead of losing it.
         var started = false
@@ -1247,6 +1255,7 @@ final class AgentLoop {
                     observedEndpoint = Settings.shared.endpointURL
                     let now = panel?.draft ?? text
                     if now.isEmpty {
+                        replyBubble.dismiss()   // the "checking" note has nothing to replace it
                         return   // the user cleared the field while it was checking: the goal is withdrawn
                     } else if now != text {
                         // The user kept typing during the check: their newer text is not what was checked.
@@ -1307,7 +1316,7 @@ final class AgentLoop {
         lastScrollSignature = nil; repeatedScrollCount = 0; lastRawScrollSignature = nil
         ranBatches = 0; doneChecked = false; typedAt = [:]
         runStartedAt = Date()
-        let mainID = CGMainDisplayID()
+        let mainID = TargetDisplay.id
         runDisplay = (mainID, CGDisplayBounds(mainID))
         pauseMenuItem?.title = "Pause"
         panel?.setPaused(false)
@@ -1373,8 +1382,7 @@ final class AgentLoop {
     private var runDisplay: (id: CGDirectDisplayID, bounds: CGRect)?
     private func mainDisplayChanged() -> Bool {
         guard let start = runDisplay else { return false }
-        let id = CGMainDisplayID()
-        return id != start.id || CGDisplayBounds(id) != start.bounds
+        return CGDisplayIsActive(start.id) == 0 || CGDisplayBounds(start.id) != start.bounds
     }
     private var pauseMenuItem: NSMenuItem?
     private var lastActionSignature: String?
@@ -1539,14 +1547,25 @@ final class AgentLoop {
         if config.live != Settings.shared.live || submittedEndpoint != Settings.shared.endpointURL { panel?.clearDraft() }
         panel?.setLive(Settings.shared.live)
         panel?.setRunning(false)
+        if let panel { hud.usePanel(bottomY: panel.pillBottomY, centerX: panel.pillCenterX) }   // back on the pill's screen
         panel?.setStatus(hudStatus)
     }
 
     /// Keeps the panel's dot and placeholder in step with what the HUD shows.
     private func present(status: String, points: [[Double]], telemetry: String,
                          message: String = "", seconds: Double = 4.0) {
+        // Words for the person go in the reply bubble, which stays until they close it. While the agent
+        // is acting it is click-through, so it never gets in the way of a click.
+        let acting = status == "acting" || status == "starting"
+        if let panel {
+            if !message.isEmpty {
+                replyBubble.show(message, interactive: !acting, pill: panel.pillFrame, area: panel.pillArea)
+            } else if replyBubble.isShowing {
+                replyBubble.setInteractive(!acting)
+            }
+        }
         hud.present(status: status, points: points, telemetry: telemetry,
-                    message: message, seconds: seconds)
+                    message: panelMode ? "" : message, seconds: seconds)
         panel?.setStatus(status)
     }
 

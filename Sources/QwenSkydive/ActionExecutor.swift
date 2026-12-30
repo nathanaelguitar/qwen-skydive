@@ -351,7 +351,7 @@ public final class ActionExecutor: @unchecked Sendable {
         return "fixed"
     }
 
-    /// The agent only sees the main display. If the app's front window is somewhere else (a
+    /// The agent only sees one display (the one the pill is on). If the app's front window is somewhere else (a
     /// second monitor), move that one window onto the main display so the model can see it.
     @discardableResult
     static func bringWindowToMainDisplay(of app: NSRunningApplication, why: String = "OPEN_APP") -> Bool {
@@ -376,13 +376,13 @@ public final class ActionExecutor: @unchecked Sendable {
             var read = CGSize.zero
             if AXValueGetValue(sizeRef as! AXValue, .cgSize, &read) { size = read }
         }
-        let main = CGDisplayBounds(CGMainDisplayID())
+        let main = CGDisplayBounds(TargetDisplay.id)
         // Judged by the window's centre, so a window mostly on the main display stays put.
         if main.contains(CGPoint(x: pos.x + size.width / 2, y: pos.y + size.height / 2)) { return false }
         var target = CGPoint(x: main.minX + 80, y: main.minY + 80)
         guard let newPos = AXValueCreate(.cgPoint, &target) else { return false }
         if AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, newPos) == .success {
-            ActionLog.note("\(why) moved \(app.localizedName ?? "the app")'s window to the main display")
+            ActionLog.note("\(why) moved \(app.localizedName ?? "the app")'s window to the watched display")
             return true
         }
         return false
@@ -470,7 +470,7 @@ public final class ActionExecutor: @unchecked Sendable {
     /// display being captured.
     private func mappedPoint(_ point: [Double]?) -> CGPoint? {
         guard let point, point.count == 2 else { return nil }
-        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let bounds = CGDisplayBounds(TargetDisplay.id)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let normalizedX = CGFloat(min(max(point[0], 0), 1000) / 1000.0)
         let normalizedY = CGFloat(min(max(point[1], 0), 1000) / 1000.0)
