@@ -109,7 +109,8 @@ public final class ActionExecutor: @unchecked Sendable {
 
     /// Called with the model's 0..1000 point right as a pointer action (click, double or right
     /// click) is performed, after every guard and confirm countdown has passed. The HUD's agent
-    /// cursor follows this, so it never shows a click that did not happen.
+    /// cursor follows this, so it never shows a click the guards refused or the person cancelled
+    /// (in preview mode it also shows clicks that are only logged).
     public var pointerHandler: (@Sendable ([Double]) -> Void)?
 
     /// Asked before every live action; false means stop the batch now (the

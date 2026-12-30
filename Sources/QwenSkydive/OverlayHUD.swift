@@ -60,6 +60,11 @@ public final class OverlayHUD {
         canvas.needsDisplay = true
         hideWorkItem?.cancel()
         canvas.alphaValue = 1
+        scheduleHide(generation: mine, seconds: seconds)
+    }
+
+    /// Fades everything out after `seconds`, unless a newer present()/cursor move took over.
+    private func scheduleHide(generation mine: Int, seconds: Double) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -78,9 +83,15 @@ public final class OverlayHUD {
     }
 
     /// Moves the agent's own cursor to a point the executor is acting on right now (called from
-    /// the executor as each click is performed, never from the plan).
+    /// the executor as each click is performed or, in preview, only logged; never from the plan).
     public func moveCursor(toNormalized points: [[Double]], ripples: Bool) {
+        // A click can land after this batch's HUD already faded (a wait, long typing): bring the
+        // canvas back and re-arm the fade, or the cursor would move on an invisible canvas.
+        generation += 1
+        hideWorkItem?.cancel()
+        canvas.alphaValue = 1
         canvas.glideCursor(toNormalized: points, ripples: ripples)
+        scheduleHide(generation: generation, seconds: 4.0)
     }
 
     /// Clears immediately (kill switch, task end).
